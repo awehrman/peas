@@ -127,6 +127,40 @@ describe("createImportRowBuilder", () => {
   });
 });
 
+describe("unknown percent on imported rows", () => {
+  it("scores unknown ingredient lines once note_completion stats arrive", () => {
+    const uploads = createMockUploadState({
+      previousBatches: [createMockUploadBatch({ importId: "done" })],
+    });
+    const [row] = buildImportRows(
+      uploads,
+      activityOf(
+        card("done", {
+          isComplete: true,
+          parsedUnknownCount: 3,
+          ingredientLineCount: 14,
+          instructionLineCount: 6,
+        })
+      )
+    );
+
+    expect(row).toMatchObject({
+      status: "imported",
+      parsedUnknownCount: 3,
+      unknownPercent: 15,
+    });
+  });
+
+  it("leaves unknown percent empty while the note is still importing", () => {
+    const [row] = buildImportRows(
+      createMockUploadState(),
+      activityOf(card("active", { isComplete: false }))
+    );
+    expect(row.unknownPercent).toBeNull();
+    expect(row.parsedUnknownCount).toBeNull();
+  });
+});
+
 describe("summarizeImportRows", () => {
   it("measures progress against every note in the selection", () => {
     const uploads = createMockUploadState({

@@ -1,4 +1,3 @@
-"use client";
 
 import { ImpactPreview } from "./impact-preview";
 import type {

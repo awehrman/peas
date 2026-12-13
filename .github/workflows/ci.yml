@@ -1,0 +1,37 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint-and-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: yarn
+
+      - name: Install
+        run: yarn install --immutable
+
+      - name: Lint
+        run: yarn lint
+
+      - name: Unit tests (CI)
+        run: yarn test:ci
+        env:
+          # Packages that need a DB URL for config load; integration suites that
+          # require a live Postgres should be skipped or use their own service.
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/peas_ci
+          QUEUE_AUTH_SECRET: ci-queue-auth-secret-at-least-32-chars

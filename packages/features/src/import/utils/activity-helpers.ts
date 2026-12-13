@@ -53,8 +53,7 @@ export function mapContextToStep(context: string): ImportStepKey | null {
 }
 
 /**
- * Pulls the note's title, thumbnail, source and completion out of a status
- * event. Each arrives on a different step, so most events carry none.
+ * Pulls the note's title, thumbnail, source, completion, and unknown-line stats out of a status event. Each arrives on a different step, so most events carry none.
  */
 export function getCardDetailsFromEvent(event: StatusEvent): ImportCardDetails {
   const { metadata, context, status } = event;
@@ -71,6 +70,15 @@ export function getCardDetailsFromEvent(event: StatusEvent): ImportCardDetails {
   }
   if (context === "note_completion" && status === "COMPLETED") {
     details.isComplete = true;
+    if (typeof metadata?.parsedUnknownCount === "number") {
+      details.parsedUnknownCount = metadata.parsedUnknownCount;
+    }
+    if (typeof metadata?.ingredientLineCount === "number") {
+      details.ingredientLineCount = metadata.ingredientLineCount;
+    }
+    if (typeof metadata?.instructionLineCount === "number") {
+      details.instructionLineCount = metadata.instructionLineCount;
+    }
   }
 
   return details;

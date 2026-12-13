@@ -83,7 +83,7 @@ describe.skipIf(!hasTestDatabase)("lexicon explorer (integration)", () => {
       fixture<{ entries: ModifierSeedEntry[] }>("modifiers.seed.json").entries
     );
     await seedStarterFoods(
-      fixture<StarterFoodsSeed>("starter-foods.seed.json")
+      fixture<StarterFoodsSeed>("starter-foods.test.json")
     );
     const braised = await noteWithLines("Braised thighs", [
       "1 lb boneless chicken thighs",

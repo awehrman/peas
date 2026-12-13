@@ -1,4 +1,5 @@
 import {
+  getNoteUnknownLineStats,
   markNoteCompleted,
   updateNote,
   updateParsingErrorCount,
@@ -95,10 +96,11 @@ export function setTotalImageJobs(
     noteCompletionStatus.set(noteId, status);
   }
 
-  status.totalImageJobs = totalJobs;
-  status.completedImageJobs = 0; // Reset completed count when setting total
+  // Idempotent: only raise the total; never reset completedImageJobs (late
+  // re-entrant calls must not undercount and leave the image worker incomplete).
+  if (totalJobs > status.totalImageJobs) status.totalImageJobs = totalJobs;
   logger.log(
-    `[TRACK_COMPLETION] Set total image jobs for note ${noteId}: ${totalJobs}`
+    `[TRACK_COMPLETION] Set total image jobs for note ${noteId}: ${status.totalImageJobs}`
   );
 }
 
@@ -326,6 +328,17 @@ export async function markWorkerCompleted(
 
       // Broadcast final completion event only
       if (statusBroadcaster && status.importId) {
+        let unknownStats: Awaited<
+          ReturnType<typeof getNoteUnknownLineStats>
+        > | null = null;
+        try {
+          unknownStats = await getNoteUnknownLineStats(noteId);
+        } catch (statsError) {
+          logger.log(
+            `[TRACK_COMPLETION] ⚠️ Failed to load unknown-line stats for note ${noteId}: ${statsError}`
+          );
+        }
+
         try {
           await statusBroadcaster.addStatusEventAndBroadcast({
             importId: status.importId,
@@ -340,6 +353,13 @@ export async function markWorkerCompleted(
               completedImageJobs: status.completedImageJobs,
               totalIngredientLines: status.totalIngredientLines,
               completedIngredientLines: status.completedIngredientLines.size,
+              ...(unknownStats
+                ? {
+                    parsedUnknownCount: unknownStats.parsedUnknownCount,
+                    ingredientLineCount: unknownStats.ingredientLineCount,
+                    instructionLineCount: unknownStats.instructionLineCount,
+                  }
+                : {}),
             },
           });
         } catch (broadcastError) {
@@ -371,6 +391,8 @@ export async function markWorkerCompleted(
         `[TRACK_COMPLETION] ❌ Failed to update note status or broadcast completion: ${error}`
       );
       logger.log(`[TRACK_COMPLETION] Error details: ${error}`);
+      // Re-throw so the job can retry; swallowing leaves the note stuck in PROCESSING
+      throw error instanceof Error ? error : new Error(String(error));
     }
   }
   // Note: We now broadcast individual step completions for frontend progress tracking

@@ -27,7 +27,8 @@ export interface ModifierSeedEntry {
     | "PREPARATION"
     | "DEGREE"
     | "MEASUREMENT_MODIFIER"
-    | "INSTRUCTION";
+    | "INSTRUCTION"
+    | "FOOD_PART";
   attribute?: string;
   preparation?: string;
   valueKey?: string;

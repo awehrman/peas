@@ -13,12 +13,16 @@
  * card, products, brands, ingredient tags, legacy ingredient mappings, and
  * health snapshots. Reseed afterwards (db:seed:all).
  *
+ * With --include-ontology --preserve-approved, verified (approved) concepts and
+ * the attribute/preparation vocabulary stay; proposed/deprecated concepts,
+ * decisions, and review cards still go. Reseed afterwards (db:seed:all).
+ *
  * With --include-r2, uploaded images in Cloudflare R2 (originals/, processed/)
  * are deleted too.
  *
  * Stop `yarn dev` first, then:
- *   yarn workspace @peas/queue clear-imports --yes [--include-ontology] [--include-r2]
- * or, for everything plus the seeds, `yarn reset` from the repository root.
+ *   yarn workspace @peas/queue clear-imports --yes [--include-ontology [--preserve-approved]] [--include-r2]
+ * or, for everything plus the seeds, `yarn reset` / `yarn reset:keep-approved` from the repository root.
  */
 import { cleanupAllData } from "@peas/database";
 import { readdirSync, rmSync } from "fs";
@@ -115,19 +119,32 @@ async function clearR2(): Promise<string> {
 
 async function main() {
   const includeOntology = process.argv.includes("--include-ontology");
+  const preserveApproved = process.argv.includes("--preserve-approved");
   const includeR2 = process.argv.includes("--include-r2");
+
+  if (preserveApproved && !includeOntology) {
+    console.error(
+      "--preserve-approved only applies with --include-ontology (otherwise food knowledge is already kept)."
+    );
+    process.exit(1);
+  }
+
   if (!process.argv.includes("--yes")) {
     console.log(
       "This deletes all imported notes, ingredient lines and their mentions, images, recipes, sources,\n" +
         "note categories and tags, queued jobs, reinterpretation runs, local uploads, and open review\n" +
         "cards left with no example lines.\n" +
-        (includeOntology
-          ? "--include-ontology also deletes food knowledge: concepts, ingredient-rule categories, the\n" +
-            "lexicon, attributes, preparations, decisions, every review card, products, brands, ingredient\n" +
-            "tags, legacy ingredient mappings, and corpus health snapshots. Only users are kept.\n"
-          : "Kept: users, food knowledge (concepts, lexicon, attributes, relationships), decisions,\n" +
-            "resolved and rejected review cards, and corpus health snapshots (add --include-ontology to\n" +
-            "delete those too).\n") +
+        (includeOntology && preserveApproved
+          ? "--include-ontology --preserve-approved deletes proposed/deprecated concepts, decisions,\n" +
+            "review cards, products, brands, ingredient tags, legacy mappings, and health snapshots, but\n" +
+            "keeps verified (approved) concepts, their lexicon names, and attribute/preparation vocabulary.\n"
+          : includeOntology
+            ? "--include-ontology also deletes food knowledge: concepts, ingredient-rule categories, the\n" +
+              "lexicon, attributes, preparations, decisions, every review card, products, brands, ingredient\n" +
+              "tags, legacy ingredient mappings, and corpus health snapshots. Only users are kept.\n"
+            : "Kept: users, food knowledge (concepts, lexicon, attributes, relationships), decisions,\n" +
+              "resolved and rejected review cards, and corpus health snapshots (add --include-ontology to\n" +
+              "delete those too).\n") +
         (includeR2
           ? `--include-r2 also deletes uploaded images in R2 (${R2_PREFIXES.join(", ")}).\n`
           : "R2 is kept (add --include-r2 to delete uploaded images there too).\n") +
@@ -143,7 +160,10 @@ async function main() {
     process.exit(1);
   }
 
-  const { deletedCounts } = await cleanupAllData({ includeOntology });
+  const { deletedCounts } = await cleanupAllData({
+    includeOntology,
+    preserveApproved,
+  });
   console.log("Database:", deletedCounts);
 
   const redisPatterns = includeOntology
@@ -152,7 +172,11 @@ async function main() {
   console.log(`Redis: deleted ${await clearRedis(redisPatterns)} keys`);
   console.log(`Uploads: removed ${clearUploads()} entries`);
   if (includeR2) console.log(`R2: ${await clearR2()}`);
-  if (includeOntology)
+  if (includeOntology && preserveApproved)
+    console.log(
+      "Proposed food knowledge cleared; approved concepts kept. Reseed with: yarn workspace @peas/database db:seed:all"
+    );
+  else if (includeOntology)
     console.log(
       "Food knowledge cleared. Reseed with: yarn workspace @peas/database db:seed:all"
     );

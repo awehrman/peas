@@ -1,13 +1,18 @@
-"use client";
 
 import { type ReactNode, useId, useState } from "react";
 
-import { Button, InlineSelect, UnderlineInput } from "@peas/components";
+import {
+  Button,
+  InlineSelect,
+  Input,
+  Label,
+  UnderlineInput,
+  cn,
+} from "@peas/components";
 
-import { IngredientPicker } from "../ingredients/components/ingredient-picker";
-import type { IngredientOption } from "../ingredients/types";
 import { InlineError, type MutationAction, useMutation } from "../shared";
 import { useImpactConfirmation } from "../teach/impact-confirmation";
+import { toValueKey } from "../teach/mention-annotator";
 import type {
   ApplyDecisionResult,
   DecisionPayload,
@@ -23,16 +28,31 @@ export const ENTRY_ROLES = [
   "DEGREE",
   "MEASUREMENT_MODIFIER",
   "INSTRUCTION",
+  "COMMENT",
+  "FOOD_PART",
 ] as const;
 export type EntryRole = (typeof ENTRY_ROLES)[number];
 
+/** Roles the lexicon page can add or edit; ingredient names are curated on Ingredients. */
+export const LEXICON_EDITABLE_ROLES = [
+  "ATTRIBUTE",
+  "PREPARATION",
+  "DEGREE",
+  "MEASUREMENT_MODIFIER",
+  "INSTRUCTION",
+  "COMMENT",
+  "FOOD_PART",
+] as const satisfies readonly EntryRole[];
+
 export const ENTRY_ROLE_LABELS: Record<EntryRole, string> = {
-  FOOD: "food name",
+  FOOD: "ingredient name",
   ATTRIBUTE: "attribute",
   PREPARATION: "preparation",
   DEGREE: "degree",
   MEASUREMENT_MODIFIER: "measure word",
   INSTRUCTION: "instruction",
+  COMMENT: "comment",
+  FOOD_PART: "part / product word",
 };
 
 const NAME_KINDS = [
@@ -45,15 +65,6 @@ const NAME_KINDS = [
 ] as const;
 type NameKind = (typeof NAME_KINDS)[number];
 
-const NAME_KIND_LABELS: Record<NameKind, string> = {
-  CANONICAL: "main name",
-  ALIAS: "alternate name",
-  PLURAL: "plural",
-  REGIONAL: "regional name",
-  ABBREVIATION: "abbreviation",
-  VARIANT: "spelling variant",
-};
-
 const ENTRY_STATUSES = ["ACTIVE", "PROPOSED", "DEPRECATED"] as const;
 type EntryStatus = (typeof ENTRY_STATUSES)[number];
 
@@ -62,6 +73,9 @@ const STATUS_LABELS: Record<EntryStatus, string> = {
   PROPOSED: "proposed",
   DEPRECATED: "retired",
 };
+
+/** How a new attribute entry picks its meaning. */
+export type AttributeTargetMode = "existing" | "new_value" | "new_dimension";
 
 /** An entry as the editor works on it; `target` is the concept, attribute value, or preparation id, or the value key, depending on the role. */
 export interface EntryDraft {
@@ -72,6 +86,13 @@ export interface EntryDraft {
   targetLabel: string;
   kind: NameKind;
   status: EntryStatus;
+  /** New ATTRIBUTE entries only: existing value, new value on a known dimension, or a brand-new dimension. */
+  attributeMode?: AttributeTargetMode;
+  definitionId?: string;
+  newDefinitionKey?: string;
+  newDefinitionName?: string;
+  newValueKey?: string;
+  newValueLabel?: string;
 }
 
 /** Everything the lexicon page needs to edit entries; leave it out for a read-only page. */
@@ -91,6 +112,11 @@ function valueKeysFor(
   vocabulary: TeachVocabulary,
   current: string
 ): string[] {
+  if (role === "COMMENT") {
+    const keys = ["comment"];
+    return current && !keys.includes(current) ? [current, ...keys] : keys;
+  }
+  if (role === "FOOD_PART") return current ? [current] : [];
   const keys =
     role === "DEGREE"
       ? vocabulary.degreeKeys
@@ -106,7 +132,7 @@ function valueKeysFor(
 function defaultTarget(role: EntryRole, vocabulary: TeachVocabulary): string {
   if (role === "ATTRIBUTE") return vocabulary.attributeValues[0]?.id ?? "";
   if (role === "PREPARATION") return vocabulary.preparations[0]?.id ?? "";
-  if (role === "FOOD") return "";
+  if (role === "FOOD" || role === "FOOD_PART") return "";
   return valueKeysFor(role, vocabulary, "")[0] ?? "";
 }
 
@@ -136,6 +162,8 @@ export function editEntryPayload(
  *
  * @example
  * newEntryPayload({ text: "roughly", role: "DEGREE", target: "rough", ... }) // { type: "CLASSIFY_MODIFIER", token: "roughly", role: "DEGREE", valueKey: "rough" }
+ * newEntryPayload({ text: "cooked", role: "ATTRIBUTE", attributeMode: "new_dimension", newDefinitionKey: "heat_treatment", ... })
+ * // { type: "CLASSIFY_MODIFIER", token: "cooked", role: "ATTRIBUTE", newAttribute: { newDefinition: { key: "heat_treatment", name: "Heat treatment" }, key: "cooked", label: "Cooked" } }
  */
 export function newEntryPayload(draft: EntryDraft): DecisionPayload {
   const text = draft.text.trim();
@@ -146,12 +174,51 @@ export function newEntryPayload(draft: EntryDraft): DecisionPayload {
       conceptId: draft.target,
       kind: draft.kind,
     };
+  if (draft.role === "ATTRIBUTE") {
+    const created = newAttributeFields(draft);
+    if (created) {
+      return {
+        type: "CLASSIFY_MODIFIER",
+        token: text,
+        role: "ATTRIBUTE",
+        newAttribute: created,
+      };
+    }
+  }
   return {
     type: "CLASSIFY_MODIFIER",
     token: text,
     role: draft.role,
     ...targetFields(draft),
   };
+}
+
+function newAttributeFields(draft: EntryDraft):
+  | {
+      definitionId?: string;
+      newDefinition?: { key: string; name: string };
+      key: string;
+      label: string;
+    }
+  | null {
+  const key = draft.newValueKey?.trim() ?? "";
+  const label = draft.newValueLabel?.trim() ?? "";
+  if (!key || !label) return null;
+  if (draft.attributeMode === "new_dimension") {
+    const definitionKey = draft.newDefinitionKey?.trim() ?? "";
+    const definitionName = draft.newDefinitionName?.trim() ?? "";
+    if (!definitionKey || !definitionName) return null;
+    return {
+      newDefinition: { key: definitionKey, name: definitionName },
+      key,
+      label,
+    };
+  }
+  if (draft.attributeMode === "new_value") {
+    if (!draft.definitionId) return null;
+    return { definitionId: draft.definitionId, key, label };
+  }
+  return null;
 }
 
 function targetFields(draft: EntryDraft) {
@@ -165,6 +232,39 @@ function targetFields(draft: EntryDraft) {
     default:
       return { valueKey: draft.target };
   }
+}
+
+function draftIsComplete(draft: EntryDraft, isNew: boolean): boolean {
+  if (!draft.text.trim()) return false;
+  if (
+    isNew &&
+    draft.role === "ATTRIBUTE" &&
+    (draft.attributeMode === "new_value" ||
+      draft.attributeMode === "new_dimension")
+  )
+    return newAttributeFields(draft) !== null;
+  return draft.target.length > 0;
+}
+
+function defaultAttributeDraft(
+  vocabulary: TeachVocabulary,
+  text: string
+): Partial<EntryDraft> {
+  const key = toValueKey(text);
+  const label =
+    text.trim().length > 0
+      ? text.trim().charAt(0).toUpperCase() + text.trim().slice(1)
+      : "";
+  return {
+    attributeMode:
+      vocabulary.definitions.length === 0 ? "new_dimension" : "existing",
+    target: vocabulary.attributeValues[0]?.id ?? "",
+    definitionId: vocabulary.definitions[0]?.id ?? "",
+    newDefinitionKey: "",
+    newDefinitionName: "",
+    newValueKey: key,
+    newValueLabel: label,
+  };
 }
 
 interface EntryEditorProps {
@@ -185,7 +285,11 @@ export function EntryEditor({
   onDone,
 }: EntryEditorProps): ReactNode {
   const formId = useId();
-  const [draft, setDraft] = useState<EntryDraft>(initial);
+  const [draft, setDraft] = useState<EntryDraft>(() =>
+    entryId === null && initial.role === "ATTRIBUTE"
+      ? { ...initial, ...defaultAttributeDraft(editing.vocabulary, initial.text) }
+      : initial
+  );
   const impact = useImpactConfirmation(editing.onPreview);
   const apply = useMutation(editing.onApplyDecision);
   const { vocabulary } = editing;
@@ -193,7 +297,12 @@ export function EntryEditor({
   const update = (changes: Partial<EntryDraft>) =>
     setDraft((current) => ({ ...current, ...changes }));
 
-  const canSave = draft.text.trim().length > 0 && draft.target.length > 0;
+  const canSave = draftIsComplete(draft, isNew);
+  const creatingAttribute =
+    isNew &&
+    draft.role === "ATTRIBUTE" &&
+    draft.attributeMode !== undefined &&
+    draft.attributeMode !== "existing";
 
   async function handleSave() {
     if (!canSave) return;
@@ -205,11 +314,26 @@ export function EntryEditor({
     if (result.success) onDone(result.data?.summary ?? "Saved");
   }
 
-  const searchFoods = async (query: string): Promise<IngredientOption[]> =>
-    (await editing.onSearchConcepts(query)).map((concept) => ({
-      id: concept.id,
-      name: concept.canonicalName,
-    }));
+  function syncAttributeText(text: string) {
+    const previousKey = toValueKey(draft.text);
+    const nextKey = toValueKey(text);
+    const previousLabel = draft.text.trim();
+    const capitalized =
+      text.trim().length > 0
+        ? text.trim().charAt(0).toUpperCase() + text.trim().slice(1)
+        : "";
+    update({
+      text,
+      newValueKey:
+        !draft.newValueKey || draft.newValueKey === previousKey
+          ? nextKey
+          : draft.newValueKey,
+      newValueLabel:
+        !draft.newValueLabel || draft.newValueLabel === previousLabel
+          ? capitalized
+          : draft.newValueLabel,
+    });
+  }
 
   const label = isNew ? "New lexicon entry" : `Edit “${initial.text}”`;
   return (
@@ -228,7 +352,11 @@ export function EntryEditor({
           value={draft.text}
           placeholder="text"
           fitContent
-          onChange={(event) => update({ text: event.target.value })}
+          onChange={(event) => {
+            if (creatingAttribute || (isNew && draft.role === "ATTRIBUTE"))
+              syncAttributeText(event.target.value);
+            else update({ text: event.target.value });
+          }}
         />
         <span>is a</span>
         <InlineSelect
@@ -236,69 +364,86 @@ export function EntryEditor({
           value={draft.role}
           onChange={(event) => {
             const role = event.target.value as EntryRole;
+            if (isNew && role === "ATTRIBUTE") {
+              update({
+                role,
+                targetLabel: "",
+                ...defaultAttributeDraft(vocabulary, draft.text),
+              });
+              return;
+            }
             update({
               role,
               target: defaultTarget(role, vocabulary),
               targetLabel: "",
+              attributeMode: undefined,
             });
           }}
         >
-          {ENTRY_ROLES.map((role) => (
+          {LEXICON_EDITABLE_ROLES.map((role) => (
             <option key={role} value={role}>
               {ENTRY_ROLE_LABELS[role]}
             </option>
           ))}
         </InlineSelect>
-        {draft.role === "FOOD" ? (
-          <>
-            <span>for</span>
-            {draft.target ? (
-              <span className="inline-flex items-baseline gap-1">
-                <span className="font-medium text-greyscale-900">
-                  {draft.targetLabel}
-                </span>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  className="h-6 px-2 text-xs"
-                  aria-label={`Change the food (now ${draft.targetLabel})`}
-                  onClick={() => update({ target: "", targetLabel: "" })}
-                >
-                  change
-                </Button>
-              </span>
-            ) : (
-              <span className="min-w-48">
-                <IngredientPicker
-                  label="Food"
-                  selected={[]}
-                  onChange={([picked]) =>
-                    picked &&
-                    update({ target: picked.id, targetLabel: picked.name })
-                  }
-                  onSearch={searchFoods}
-                  limit={5}
-                  autoFocus={!isNew}
-                />
-              </span>
-            )}
-            <span>as its</span>
-            <InlineSelect
-              aria-label="Kind of name"
-              value={draft.kind}
-              onChange={(event) =>
-                update({ kind: event.target.value as NameKind })
-              }
-            >
-              {NAME_KINDS.map((kind) => (
-                <option key={kind} value={kind}>
-                  {NAME_KIND_LABELS[kind]}
-                </option>
-              ))}
-            </InlineSelect>
-          </>
+        {isNew && draft.role === "ATTRIBUTE" ? (
+          <span>via</span>
         ) : (
+          <span>meaning</span>
+        )}
+        {draft.role === "FOOD_PART" ? (
+          <UnderlineInput
+            id={`${formId}-part-key`}
+            aria-label="Meaning"
+            value={draft.target}
+            placeholder="zest"
+            fitContent
+            onChange={(event) => update({ target: event.target.value })}
+          />
+        ) : isNew && draft.role === "ATTRIBUTE" ? (
+          <InlineSelect
+            aria-label="Attribute meaning"
+            value={draft.attributeMode ?? "existing"}
+            onChange={(event) =>
+              update({
+                attributeMode: event.target.value as AttributeTargetMode,
+              })
+            }
+          >
+            <option value="existing">existing value</option>
+            <option value="new_value">new value</option>
+            <option value="new_dimension">new dimension</option>
+          </InlineSelect>
+        ) : (
+          <InlineSelect
+            aria-label="Meaning"
+            value={draft.target}
+            onChange={(event) => update({ target: event.target.value })}
+          >
+            {draft.role === "ATTRIBUTE"
+              ? vocabulary.attributeValues.map((value) => (
+                  <option key={value.id} value={value.id}>
+                    {value.definitionKey}: {value.label}
+                  </option>
+                ))
+              : draft.role === "PREPARATION"
+                ? vocabulary.preparations.map((preparation) => (
+                    <option key={preparation.id} value={preparation.id}>
+                      {preparation.label}
+                    </option>
+                  ))
+                : valueKeysFor(draft.role, vocabulary, draft.target).map(
+                    (key) => (
+                      <option key={key} value={key}>
+                        {key.replace(/_/g, " ")}
+                      </option>
+                    )
+                  )}
+          </InlineSelect>
+        )}
+        {isNew &&
+        draft.role === "ATTRIBUTE" &&
+        (draft.attributeMode ?? "existing") === "existing" ? (
           <>
             <span>meaning</span>
             <InlineSelect
@@ -306,28 +451,15 @@ export function EntryEditor({
               value={draft.target}
               onChange={(event) => update({ target: event.target.value })}
             >
-              {draft.role === "ATTRIBUTE"
-                ? vocabulary.attributeValues.map((value) => (
-                    <option key={value.id} value={value.id}>
-                      {value.definitionKey}: {value.label}
-                    </option>
-                  ))
-                : draft.role === "PREPARATION"
-                  ? vocabulary.preparations.map((preparation) => (
-                      <option key={preparation.id} value={preparation.id}>
-                        {preparation.label}
-                      </option>
-                    ))
-                  : valueKeysFor(draft.role, vocabulary, draft.target).map(
-                      (key) => (
-                        <option key={key} value={key}>
-                          {key.replace(/_/g, " ")}
-                        </option>
-                      )
-                    )}
+              <option value="">Choose…</option>
+              {vocabulary.attributeValues.map((value) => (
+                <option key={value.id} value={value.id}>
+                  {value.definitionKey}: {value.label}
+                </option>
+              ))}
             </InlineSelect>
           </>
-        )}
+        ) : null}
         {isNew ? null : (
           <>
             <span>,</span>
@@ -347,6 +479,14 @@ export function EntryEditor({
           </>
         )}
       </div>
+      {creatingAttribute ? (
+        <AttributeCreateFields
+          formId={formId}
+          draft={draft}
+          vocabulary={vocabulary}
+          onChange={update}
+        />
+      ) : null}
       <div className="flex items-center gap-2">
         <Button
           type="submit"
@@ -373,5 +513,104 @@ export function EntryEditor({
       <InlineError message={apply.error} />
       {impact.dialog}
     </form>
+  );
+}
+
+function AttributeCreateFields({
+  formId,
+  draft,
+  vocabulary,
+  onChange,
+}: {
+  formId: string;
+  draft: EntryDraft;
+  vocabulary: TeachVocabulary;
+  onChange: (changes: Partial<EntryDraft>) => void;
+}): ReactNode {
+  return (
+    <div className="grid gap-3 sm:grid-cols-2">
+      {draft.attributeMode === "new_dimension" ? (
+        <>
+          <div className="flex flex-col gap-1">
+            <Label htmlFor={`${formId}-definition-name`}>Dimension name</Label>
+            <Input
+              id={`${formId}-definition-name`}
+              value={draft.newDefinitionName ?? ""}
+              placeholder="e.g. Heat treatment"
+              onChange={(event) => {
+                const name = event.target.value;
+                const previousKey = toValueKey(draft.newDefinitionName ?? "");
+                onChange({
+                  newDefinitionName: name,
+                  newDefinitionKey:
+                    !draft.newDefinitionKey ||
+                    draft.newDefinitionKey === previousKey
+                      ? toValueKey(name)
+                      : draft.newDefinitionKey,
+                });
+              }}
+            />
+          </div>
+          <div className="flex flex-col gap-1">
+            <Label htmlFor={`${formId}-definition-key`}>Dimension key</Label>
+            <Input
+              id={`${formId}-definition-key`}
+              value={draft.newDefinitionKey ?? ""}
+              placeholder="heat_treatment"
+              onChange={(event) =>
+                onChange({
+                  newDefinitionKey:
+                    toValueKey(event.target.value) || event.target.value,
+                })
+              }
+            />
+          </div>
+        </>
+      ) : (
+        <div className="flex flex-col gap-1 sm:col-span-2">
+          <Label htmlFor={`${formId}-definition`}>Dimension</Label>
+          <select
+            id={`${formId}-definition`}
+            className={cn(
+              "h-9 rounded-md border border-greyscale-300 bg-white px-2 text-sm"
+            )}
+            value={draft.definitionId ?? ""}
+            onChange={(event) => onChange({ definitionId: event.target.value })}
+          >
+            <option value="">Choose…</option>
+            {vocabulary.definitions.map((definition) => (
+              <option key={definition.id} value={definition.id}>
+                {definition.name}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+      <div className="flex flex-col gap-1">
+        <Label htmlFor={`${formId}-value-label`}>Value label</Label>
+        <Input
+          id={`${formId}-value-label`}
+          value={draft.newValueLabel ?? ""}
+          placeholder="Cooked"
+          onChange={(event) => onChange({ newValueLabel: event.target.value })}
+        />
+      </div>
+      <div className="flex flex-col gap-1">
+        <Label htmlFor={`${formId}-value-key`}>Value key</Label>
+        <Input
+          id={`${formId}-value-key`}
+          value={draft.newValueKey ?? ""}
+          placeholder="cooked"
+          onChange={(event) =>
+            onChange({
+              newValueKey: toValueKey(event.target.value) || event.target.value,
+            })
+          }
+        />
+        <p className="text-xs text-greyscale-600">
+          Lowercase snake_case ids stored in the lexicon.
+        </p>
+      </div>
+    </div>
   );
 }

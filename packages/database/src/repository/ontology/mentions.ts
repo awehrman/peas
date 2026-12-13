@@ -62,7 +62,7 @@ export interface UpsertMentionsResult {
 }
 
 /**
- * Writes the mentions for one parsed line in the caller's transaction, keyed by (parsedLineId, segmentIndex, partIndex). Idempotent: the same input produces the same rows. With `protectVerified` (the default), verified mentions are never overwritten or deleted; when the new parse disagrees, a VERIFIED_DRIFT discovery records it (decision D17).
+ * Writes the mentions for one parsed line in the caller's transaction, keyed by (parsedLineId, segmentIndex, partIndex). Idempotent: the same input produces the same rows. With `protectVerified` (the default), verified mentions keep their concept and verification, but syntax (roles/highlights) and quantity still refresh from the new parse; when the proposed concept disagrees, a VERIFIED_DRIFT discovery records it (decision D17).
  *
  * @example
  * await prisma.$transaction((tx) => upsertMentionsForLine(tx, line.id, [mentionInput]))
@@ -138,6 +138,29 @@ export async function upsertMentionsForLine(
 
     if (previous?.verifiedAt && protectVerified) {
       result.protectedIds.push(previous.id);
+      // Keep the verified concept; still refresh parse paint so COMMENT / modifiers show up.
+      if (
+        !sameJson(previous.syntax, prepared.data.syntax) ||
+        !sameJson(previous.quantity, prepared.data.quantity) ||
+        previous.lexiconRevision !== prepared.data.lexiconRevision ||
+        previous.parserVersion !== prepared.data.parserVersion ||
+        previous.normalizerVersion !== prepared.data.normalizerVersion ||
+        previous.resolverVersion !== prepared.data.resolverVersion ||
+        previous.mode !== prepared.data.mode
+      ) {
+        await tx.ingredientMention.update({
+          where: { id: previous.id },
+          data: {
+            syntax: prepared.data.syntax,
+            quantity: prepared.data.quantity,
+            lexiconRevision: prepared.data.lexiconRevision,
+            parserVersion: prepared.data.parserVersion,
+            normalizerVersion: prepared.data.normalizerVersion,
+            resolverVersion: prepared.data.resolverVersion,
+            mode: prepared.data.mode,
+          },
+        });
+      }
       if (prepared.conceptId !== previous.conceptId) {
         drifts.push({
           mentionId: previous.id,
@@ -310,8 +333,10 @@ function prepareMention(input: MentionInput): PreparedMention {
   );
 
   const candidate = resolution.candidates[0];
+  // AUTO_RESOLVED always binds; NEEDS_REVIEW still binds the top food when present so notes can link while leftovers (e.g. "leaves") stay unresolved for Teach.
   const conceptId =
-    input.resolutionStatus === "AUTO_RESOLVED"
+    input.resolutionStatus === "AUTO_RESOLVED" ||
+    input.resolutionStatus === "NEEDS_REVIEW"
       ? (candidate?.conceptId ?? null)
       : null;
   const mode: ParseMode = input.line.mode;
@@ -525,12 +550,36 @@ export async function getMentionDetailsForLine(
   parsedLineId: string,
   db: DbClient = prisma
 ): Promise<MentionDetailRecord[]> {
+  const byLine = await getMentionDetailsForLines([parsedLineId], db);
+  return byLine.get(parsedLineId) ?? [];
+}
+
+/**
+ * Batch load mention details for many lines (avoids N+1 on IngredientLine.mentions).
+ */
+export async function getMentionDetailsForLines(
+  parsedLineIds: readonly string[],
+  db: DbClient = prisma
+): Promise<Map<string, MentionDetailRecord[]>> {
+  const result = new Map<string, MentionDetailRecord[]>();
+  for (const id of parsedLineIds) result.set(id, []);
+  if (parsedLineIds.length === 0) return result;
+
   const rows = await db.ingredientMention.findMany({
-    where: { parsedLineId },
-    orderBy: [{ segmentIndex: "asc" }, { partIndex: "asc" }],
+    where: { parsedLineId: { in: [...parsedLineIds] } },
+    orderBy: [
+      { parsedLineId: "asc" },
+      { segmentIndex: "asc" },
+      { partIndex: "asc" },
+    ],
     include: MENTION_DETAIL_INCLUDE,
   });
-  return rows.map(toMentionDetail);
+  for (const row of rows) {
+    const list = result.get(row.parsedLineId) ?? [];
+    list.push(toMentionDetail(row));
+    result.set(row.parsedLineId, list);
+  }
+  return result;
 }
 
 function toMentionDetail(
@@ -653,6 +702,50 @@ export async function markMentionVerified(
   userId: string,
   correction?: { conceptId?: string | null; attributeValueIds?: string[] }
 ): Promise<void> {
+  const current = await tx.ingredientMention.findUnique({
+    where: { id },
+    select: { resolution: true },
+  });
+  if (!current) throw new OntologyError("That mention no longer exists");
+
+  // Pinning a concept means this mention is understood — drop stale unresolved spans.
+  let resolutionPatch: {
+    resolution: Prisma.InputJsonValue;
+    score: number;
+  } | null = null;
+  if (correction?.conceptId) {
+    const resolution = parseOrThrow(
+      ResolutionSchema,
+      current.resolution,
+      "IngredientMention.resolution"
+    );
+    const top = resolution.candidates[0];
+    const candidate: ResolutionCandidate =
+      top && top.conceptId === correction.conceptId
+        ? { ...top, unresolved: [] }
+        : {
+            conceptId: correction.conceptId,
+            entryId: null,
+            score: 1,
+            reasons: ["MANUAL_CORRECTION"],
+            attributes: [],
+            preparations: [],
+            modifiers: [],
+            unresolved: [],
+          };
+    const others = resolution.candidates.filter(
+      (row) => row.conceptId !== correction.conceptId
+    );
+    resolutionPatch = {
+      resolution: toJson({
+        ...resolution,
+        unresolved: [],
+        candidates: [candidate, ...others],
+      }),
+      score: 1,
+    };
+  }
+
   await tx.ingredientMention.update({
     where: { id },
     data: {
@@ -662,6 +755,7 @@ export async function markMentionVerified(
       ...(correction && "conceptId" in correction
         ? { conceptId: correction.conceptId ?? null }
         : {}),
+      ...(resolutionPatch ?? {}),
     },
   });
 

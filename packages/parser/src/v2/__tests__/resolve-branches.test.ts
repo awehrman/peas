@@ -121,6 +121,60 @@ describe("resolveSegment branches", () => {
     expect(mention.status).toBe("NEEDS_REVIEW");
   });
 
+  it("prefers preparation over attribute when a degree is waiting to attach", () => {
+    const withGround = semanticContext((fixture) => ({
+      ...fixture,
+      entries: [
+        ...fixture.entries,
+        {
+          id: fixtureId("entry:freshly"),
+          text: "freshly",
+          role: "DEGREE",
+          valueKey: "freshly",
+        },
+        {
+          id: fixtureId("entry:ground-attr"),
+          text: "ground",
+          role: "ATTRIBUTE",
+          attribute: "form:ground",
+        },
+        {
+          id: fixtureId("entry:ground-prep"),
+          text: "ground",
+          role: "PREPARATION",
+          preparation: "grind",
+        },
+        {
+          id: fixtureId("entry:black-peppercorns"),
+          text: "black pepper",
+          role: "FOOD",
+          concept: "black-pepper",
+        },
+      ],
+      ontology: {
+        ...fixture.ontology,
+        concepts: [...fixture.ontology.concepts, "black-pepper"],
+        applicability: [
+          ...fixture.ontology.applicability,
+          ["form", "black-pepper"],
+        ],
+      },
+    }));
+    const [mention] = processIngredientLine(
+      "Freshly ground black pepper",
+      withGround
+    ).mentions;
+    const top = mention?.resolution.candidates[0];
+    expect(top?.reasons).not.toContain("dangling_degree:Freshly");
+    expect(top?.preparations).toEqual([
+      expect.objectContaining({
+        preparationId: expect.any(String),
+        degreeKey: "freshly",
+      }),
+    ]);
+    expect(mention?.status).toBe("AUTO_RESOLVED");
+  });
+
   it("binds a degree to a measurement modifier", () => {
     const { mention, reasons, described } = resolve(
       "1 cup loosely packed parsley"

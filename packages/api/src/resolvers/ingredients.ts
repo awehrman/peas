@@ -9,6 +9,7 @@ import {
 
 import {
   createIngredientConcept,
+  deleteUnusedIngredientConcept,
   findIngredientNameOwner,
   getIngredientCard,
   getIngredientCardCounts,
@@ -25,6 +26,7 @@ import type {
   MutationResolvers,
   QueryResolvers,
 } from "../generated/resolvers-types";
+import { notifyLexiconRevision } from "../queue-client";
 
 const conceptIdSchema = z.uuid();
 
@@ -77,7 +79,7 @@ export const IngredientQuery: Pick<
 
 export const IngredientMutation: Pick<
   MutationResolvers,
-  "saveIngredient" | "createIngredient"
+  "saveIngredient" | "createIngredient" | "deleteIngredient"
 > = {
   saveIngredient: async (_parent, { input }, context) => {
     const viewer = requireViewer(context);
@@ -120,15 +122,47 @@ export const IngredientMutation: Pick<
     try {
       const data = ingredientCreateSchema.parse(input);
       const { id, decision } = await createIngredientConcept(data, viewer.id);
-      const { reprocessingJobId } = await followUpDecision(decision, viewer.id);
+      // Skip corpus reinterpret here. ACTIVE names would clear an open Teach
+      // discovery mid "Full add" and remount the review page without the card.
+      // Save on the card / Done on the annotator publishes the revision.
+      void notifyLexiconRevision(decision.revision, viewer.id);
       return {
         __typename: "CreateIngredientPayload",
         success: true,
         id,
         effect: createMutationEffect({
+          changed: [
+            { typename: "Ingredient", id },
+            { typename: "Concept", id },
+          ],
+          invalidatedDomains: ["CONCEPTS", "CONCEPT_DETAIL"],
+        }),
+      };
+    } catch (error) {
+      return toFailurePayload(error);
+    }
+  },
+
+  deleteIngredient: async (_parent, { id }, context) => {
+    requireViewer(context);
+    try {
+      const parsed = conceptIdSchema.safeParse(idSchema.parse(id));
+      if (!parsed.success) return toFailurePayload(new Error("Invalid id"));
+      const { revision } = await deleteUnusedIngredientConcept(parsed.data);
+      return {
+        __typename: "BasicPayload",
+        success: true,
+        effect: createMutationEffect({
+          changed: [
+            { typename: "Ingredient", id: parsed.data },
+            { typename: "Concept", id: parsed.data },
+          ],
+          evicted: [
+            { typename: "Ingredient", id: parsed.data },
+            { typename: "Concept", id: parsed.data },
+          ],
           invalidatedDomains: [...KNOWLEDGE_DOMAINS],
-          lexiconRevision: decision.revision,
-          reprocessingJobId,
+          lexiconRevision: revision,
         }),
       };
     } catch (error) {

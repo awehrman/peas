@@ -836,15 +836,16 @@ export async function getCorpusAnalytics(
         expandedMentions: bigint;
       }[]
     >`
-      WITH RECURSIVE closure(ancestor, descendant) AS (
-        SELECT r."targetId", r."sourceId"
+      WITH RECURSIVE closure(ancestor, descendant, depth) AS (
+        SELECT r."targetId", r."sourceId", 1
         FROM "FoodRelationship" r
         WHERE r.type::text IN ('IS_A', 'PART_OF') AND r.status <> 'DEPRECATED'
         UNION
-        SELECT c.ancestor, r."sourceId"
+        SELECT c.ancestor, r."sourceId", c.depth + 1
         FROM closure c
         JOIN "FoodRelationship" r ON r."targetId" = c.descendant
         WHERE r.type::text IN ('IS_A', 'PART_OF') AND r.status <> 'DEPRECATED'
+          AND c.depth < 25
       ),
       per_note AS (
         SELECT m."conceptId" AS id, n.id AS note, COUNT(*) AS mentions

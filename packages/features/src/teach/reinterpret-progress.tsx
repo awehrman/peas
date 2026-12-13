@@ -1,4 +1,3 @@
-"use client";
 
 import type { ReinterpretProgress } from "./types";
 

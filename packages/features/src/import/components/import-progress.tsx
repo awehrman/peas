@@ -1,4 +1,3 @@
-"use client";
 
 import { ImportOverview } from "./import-overview";
 

@@ -3,22 +3,30 @@ import type {
   IngredientSegmentSyntax,
   PhraseItem,
   Quantity,
+  UnitRef,
 } from "../ast/types.js";
 import { formatRational } from "../quantity/rational.js";
+import { preferredUnitDisplay } from "../quantity/units.js";
+
+/** Preferred unit spelling for display; works with pre-2.4.0 trees that omit `display`. */
+function unitLabel(unit: UnitRef | undefined): string | undefined {
+  if (!unit) return undefined;
+  return unit.display ?? preferredUnitDisplay(unit.id);
+}
 
 export function describeQuantity(quantity: Quantity): string {
   switch (quantity.kind) {
     case "EXACT":
       return [
         quantity.implied ? `(${formatRational(quantity.value)})` : formatRational(quantity.value),
-        quantity.unit?.id,
+        unitLabel(quantity.unit),
       ]
         .filter(Boolean)
         .join(" ");
     case "RANGE":
       return [
         `${formatRational(quantity.minimum)}-${formatRational(quantity.maximum)}`,
-        quantity.unit?.id,
+        unitLabel(quantity.unit),
       ]
         .filter(Boolean)
         .join(" ");
@@ -28,14 +36,15 @@ export function describeQuantity(quantity: Quantity): string {
       return `~${describeQuantity(quantity.quantity)}`;
     case "PACKAGE": {
       const size = quantity.packageSize ? ` (${describeQuantity(quantity.packageSize)})` : "";
-      return `${formatRational(quantity.count)}${size}${quantity.packageType ? ` ${quantity.packageType.id}` : ""}`;
+      const packageType = unitLabel(quantity.packageType);
+      return `${formatRational(quantity.count)}${size}${packageType ? ` ${packageType}` : ""}`;
     }
     case "ALTERNATIVE":
       return quantity.options.map(describeQuantity).join(" | ");
     case "SUM":
       return quantity.parts.map(describeQuantity).join(" + ");
     case "UNSPECIFIED":
-      return [quantity.expression, quantity.unit?.id].filter(Boolean).join(" ");
+      return [quantity.expression, unitLabel(quantity.unit)].filter(Boolean).join(" ");
   }
 }
 
@@ -77,7 +86,13 @@ export function phraseText(items: PhraseItem[]): string {
 
 export function describeSegment(segment: IngredientSegmentSyntax): string {
   const parts: string[] = [];
-  if (segment.quantity) parts.push(`[${describeQuantity(segment.quantity)}]`);
+  if (segment.yieldFrom) {
+    parts.push(
+      `[${describeQuantity(segment.yieldFrom.quantity)} ← ${describePhrase(segment.yieldFrom.phrase)}]`
+    );
+  } else if (segment.quantity) {
+    parts.push(`[${describeQuantity(segment.quantity)}]`);
+  }
   if (segment.measurementModifiers.length) {
     parts.push(`<${describePhrase(segment.measurementModifiers)}>`);
   }

@@ -1,9 +1,21 @@
 import { describe, expect, it } from "vitest";
 
-import { UNIT_TABLE, createUnitMatcher } from "../quantity/units.js";
+import { describeQuantity } from "../debug/describe.js";
+import { parseLineBest } from "../parse-line.js";
+import {
+  UNIT_TABLE,
+  createUnitMatcher,
+  preferredUnitDisplay,
+} from "../quantity/units.js";
 
 function unitAt(text: string, offset = 0) {
   return createUnitMatcher(text).matchAt(offset);
+}
+
+function exactUnit(line: string) {
+  const quantity = parseLineBest(line).segments[0]?.quantity;
+  expect(quantity?.kind).toBe("EXACT");
+  return quantity?.kind === "EXACT" ? quantity.unit : undefined;
 }
 
 describe("unit matcher", () => {
@@ -55,10 +67,20 @@ describe("unit matcher", () => {
     expect(unitAt("kg")).toMatchObject({ id: "kg", dimension: "MASS" });
     expect(unitAt("racks")).toMatchObject({ id: "rack", dimension: "COUNT" });
     expect(unitAt("slab")).toMatchObject({ id: "slab", dimension: "COUNT" });
+    expect(unitAt("pats")).toMatchObject({ id: "pat", dimension: "COUNT" });
+    expect(unitAt("pat")).toMatchObject({ id: "pat", dimension: "COUNT" });
     expect(unitAt("recipe")).toMatchObject({
       id: "recipe",
       dimension: "COUNT",
     });
+  });
+
+  it("parses pats as a count unit", () => {
+    expect(exactUnit("2 pats butter")).toMatchObject({
+      id: "pat",
+      display: "pat",
+    });
+    expect(exactUnit("1 pat butter")).toMatchObject({ id: "pat" });
   });
 
   it("keeps food parts out of the unit table", () => {
@@ -73,5 +95,48 @@ describe("unit matcher", () => {
     ]) {
       expect(ids.has(foodPart)).toBe(false);
     }
+  });
+
+  it("exposes a preferred display spelling on matched units", () => {
+    for (const spelling of ["tsp", "TSP", "Tsp", "t", "teaspoon", "teaspoons"]) {
+      expect(exactUnit(`1 ${spelling} paprika`)).toMatchObject({
+        id: "tsp",
+        display: "tsp",
+      });
+    }
+    expect(preferredUnitDisplay("fl_oz")).toBe("fl oz");
+    expect(
+      describeQuantity(parseLineBest("1 TSP paprika").segments[0]!.quantity!)
+    ).toBe("1 tsp");
+    expect(
+      describeQuantity(parseLineBest("1 fl oz cream").segments[0]!.quantity!)
+    ).toBe("1 fl oz");
+  });
+
+  it("uses an injected unit table for matching and display", () => {
+    const custom = [
+      {
+        id: "knob",
+        dimension: "COUNT" as const,
+        display: "knob",
+        aliases: ["knob", "knobs"],
+      },
+      {
+        id: "glug",
+        dimension: "VOLUME" as const,
+        display: "glugful",
+        aliases: ["glug", "glugs", "glugful"],
+      },
+    ];
+    expect(
+      createUnitMatcher("2 knobs butter", custom).matchAt(2)
+    ).toMatchObject({ id: "knob" });
+    expect(preferredUnitDisplay("glug", custom)).toBe("glugful");
+    expect(
+      parseLineBest("1 glug oil", { units: custom }).segments[0]?.quantity
+    ).toMatchObject({
+      kind: "EXACT",
+      unit: { id: "glug", display: "glugful" },
+    });
   });
 });

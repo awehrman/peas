@@ -17,6 +17,8 @@ import type {
   Quantity,
   TextSpan,
 } from "../ast/types.js";
+import { phraseText } from "../debug/describe.js";
+import { entryMatchKey } from "../lexicon/token-trie.js";
 import type { LexiconEntryInput } from "../lexicon/types.js";
 import { normalizeText } from "../normalize/normalize-text.js";
 import { NOISE_VALUE_KEY } from "../ontology/vocabulary.js";
@@ -188,13 +190,16 @@ type NonHeadRole =
   | "DEGREE"
   | "MEASUREMENT_MODIFIER"
   | "INSTRUCTION"
+  | "COMMENT"
   | "FOOD";
 
 function chooseRole(
   entries: LexiconEntryInput[],
   applicable: ReadonlySet<string>,
   context: ResolverContext,
-  zone: Zone
+  zone: Zone,
+  /** When a degree is waiting (e.g. "freshly"), prefer PREPARATION over ATTRIBUTE so "freshly ground" can attach. */
+  preferPreparation = false
 ): NonHeadRole | null {
   const has = (role: LexiconEntryInput["role"]) =>
     entries.some((entry) => entry.role === role);
@@ -207,10 +212,12 @@ function chooseRole(
   });
   if (zone === "measurement" && has("MEASUREMENT_MODIFIER"))
     return "MEASUREMENT_MODIFIER";
+  if (preferPreparation && has("PREPARATION")) return "PREPARATION";
   if (applicableAttribute) return "ATTRIBUTE";
   if (has("PREPARATION")) return "PREPARATION";
   if (has("DEGREE")) return "DEGREE";
   if (has("MEASUREMENT_MODIFIER")) return "MEASUREMENT_MODIFIER";
+  if (has("COMMENT")) return "COMMENT";
   if (has("INSTRUCTION")) return "INSTRUCTION";
   if (attributeEntries.length > 0) return "ATTRIBUTE";
   if (has("FOOD")) return "FOOD";
@@ -303,7 +310,13 @@ function buildCandidate(
     }
 
     const entries = entriesOf(item, context);
-    const role = chooseRole(entries, applicable, context, zone);
+    const role = chooseRole(
+      entries,
+      applicable,
+      context,
+      zone,
+      Boolean(pendingDegree)
+    );
     const isPreHead = zone === "main" && mainIndex < headIndex;
 
     if (role === "DEGREE") {
@@ -348,6 +361,12 @@ function buildCandidate(
         });
       }
       pendingDegree = null;
+      if (zone === "main") explained += 1;
+      continue;
+    }
+
+    if (role === "COMMENT") {
+      resolvePendingDegree(true);
       if (zone === "main") explained += 1;
       continue;
     }
@@ -482,10 +501,87 @@ function headIndexOf(main: PhraseItem[], context: ResolverContext): number {
   return -1;
 }
 
+/**
+ * Finds a FOOD entry for "{source} {product}" (e.g. "orange" + "zest" → "orange zest"),
+ * trying shorter suffixes of the product phrase so "Finely grated zest" still matches.
+ */
+function findYieldFoodEntry(
+  productMain: PhraseItem[],
+  sourcePhrase: PhraseItem[],
+  context: ResolverContext
+): {
+  entry: LexiconEntryInput;
+  conceptId: string;
+  headItems: PhraseItem[];
+  prefix: PhraseItem[];
+} | null {
+  const sourceText = phraseText(sourcePhrase).trim();
+  if (!sourceText) return null;
+  const words = productMain.filter(
+    (item) => item.kind !== "PUNCT" && !isFunctionWord(item)
+  );
+  for (let start = 0; start < words.length; start++) {
+    const headItems = words.slice(start);
+    const productText = phraseText(headItems).trim();
+    if (!productText) continue;
+    const composed = entryMatchKey(`${sourceText} ${productText}`);
+    for (const entry of context.entries.values()) {
+      if (entry.role !== "FOOD" || !entry.conceptId) continue;
+      if ((entry.status ?? "ACTIVE") !== "ACTIVE") continue;
+      if (entryMatchKey(entry.text) !== composed) continue;
+      return {
+        entry,
+        conceptId: entry.conceptId,
+        headItems,
+        prefix: words.slice(0, start),
+      };
+    }
+  }
+  return null;
+}
+
 function candidatesForPart(
   input: PartInput,
   context: ResolverContext
 ): { works: CandidateWork[]; headAmbiguous: boolean } {
+  const yieldFrom = input.segment.yieldFrom;
+  if (yieldFrom) {
+    const composed = findYieldFoodEntry(
+      input.main,
+      yieldFrom.phrase,
+      context
+    );
+    if (composed) {
+      const headSpan = spanBetween(
+        input.line.raw,
+        composed.headItems[0]?.span.start ?? input.span.start,
+        composed.headItems.at(-1)?.span.end ?? input.span.end
+      );
+      const syntheticHead: LexemeItem = {
+        kind: "LEXEME",
+        span: headSpan,
+        entryIds: [composed.entry.id],
+        roles: ["FOOD"],
+      };
+      const composedInput: PartInput = {
+        ...input,
+        main: [...composed.prefix, syntheticHead],
+        extraReasons: [
+          ...input.extraReasons,
+          `yield_from:${phraseText(yieldFrom.phrase)}`,
+        ],
+      };
+      const work = buildCandidate(
+        composedInput,
+        composed.prefix.length,
+        composed.conceptId,
+        composed.entry.id,
+        context
+      );
+      return { works: [work], headAmbiguous: false };
+    }
+  }
+
   const headIndex = headIndexOf(input.main, context);
   if (headIndex < 0) return { works: [], headAmbiguous: false };
   const head = input.main[headIndex] as LexemeItem;
@@ -513,9 +609,21 @@ function candidatesForPart(
   return { works, headAmbiguous: works.length > 1 };
 }
 
+/**
+ * Spans to show as unresolved when no FOOD head was found. Unknown words always
+ * count; FOOD_PART lexemes count only as orphans (no other food on the line) so
+ * "⅛ tsp ground cloves" highlights "cloves" until cloves is taught as a food,
+ * while "3 cloves garlic" / "garlic cloves" keep the part next to a real food.
+ */
 function unresolvedHead(input: PartInput): TextSpan[] {
   const spans = input.main
-    .filter((item) => item.kind === "UNKNOWN" && !isFunctionWord(item))
+    .filter((item) => {
+      if (isFunctionWord(item)) return false;
+      if (item.kind === "UNKNOWN") return true;
+      return (
+        item.kind === "LEXEME" && item.roles.includes("FOOD_PART")
+      );
+    })
     .map((item) => item.span);
   return mergeSpans(spans, input.line.raw);
 }
@@ -626,12 +734,20 @@ export function resolveSegment(
     );
     const left = segment.phrase.slice(0, Math.max(0, conjunctionIndex));
     const right = segment.phrase.slice(conjunctionIndex + 1);
-    if (
+    const conjunction = coordination.conjunction.text.toLowerCase();
+    // Yield-from products ("zest and juice") split even when neither side is a FOOD lexeme yet;
+    // composition against the source supplies the concepts.
+    const yieldSplit =
+      Boolean(segment.yieldFrom) &&
+      conjunctionIndex > 0 &&
+      left.length > 0 &&
+      right.length > 0 &&
+      COORDINATION_SPLIT.has(conjunction);
+    const foodSplit =
       conjunctionIndex > 0 &&
       headIndexOf(left, context) >= 0 &&
-      headIndexOf(right, context) >= 0
-    ) {
-      const conjunction = coordination.conjunction.text.toLowerCase();
+      headIndexOf(right, context) >= 0;
+    if (yieldSplit || foodSplit) {
       const leftInput: PartInput = { ...base, main: left };
       const rightInput: PartInput = { ...base, main: right };
 
@@ -641,10 +757,14 @@ export function resolveSegment(
           segment.span.start,
           coordination.conjunction.start
         );
+        // Yield-from keeps "of 1 orange" out of the right product span.
+        const rightEnd = segment.yieldFrom
+          ? (right.at(-1)?.span.end ?? coordination.conjunction.end)
+          : segment.span.end;
         const rightSpan = spanBetween(
           line.raw,
           coordination.conjunction.end,
-          segment.span.end
+          rightEnd
         );
         return [
           {

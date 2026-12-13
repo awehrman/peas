@@ -1,4 +1,3 @@
-"use client";
 
 import { type ReactNode, useEffect, useId, useMemo, useState } from "react";
 

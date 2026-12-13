@@ -1,4 +1,3 @@
-"use client";
 
 import { MobileNavigation } from "./mobile-navigation";
 import { SidebarNavigation } from "./sidebar-navigation";

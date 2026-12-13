@@ -114,13 +114,21 @@ describe.skipIf(!hasTestDatabase)("ontology repositories (integration)", () => {
   });
 
   describe("concepts", () => {
-    it("gives colliding names numbered slugs and finds concepts by entry text", async () => {
-      const [first, second] = await prisma.$transaction(async (tx) => [
-        await createConcept(tx, { canonicalName: "Apple" }),
-        await createConcept(tx, { canonicalName: "apple" }),
-      ]);
-      expect(first?.slug).toBe("apple");
-      expect(second?.slug).toBe("apple-2");
+    it("rejects duplicate canonical names and finds concepts by entry text", async () => {
+      const first = await prisma.$transaction((tx) =>
+        createConcept(tx, { canonicalName: "Apple" })
+      );
+      expect(first.slug).toBe("apple");
+      const stored = await prisma.foodConcept.findUniqueOrThrow({
+        where: { id: first.id },
+        select: { canonicalName: true },
+      });
+      expect(stored.canonicalName).toBe("apple");
+      await expect(
+        prisma.$transaction((tx) =>
+          createConcept(tx, { canonicalName: "APPLE" })
+        )
+      ).rejects.toThrow(/already exists/);
 
       const scallion = await concept("scallion");
       await prisma.$transaction(async (tx) => {

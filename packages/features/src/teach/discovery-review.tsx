@@ -1,13 +1,14 @@
-"use client";
 
 import {
   DecisionOptions,
   decisionOptionsFor,
   initialPayload,
 } from "./decision-options";
+import { DiscoveryFoodAnnotator } from "./discovery-food-annotator";
 import { ExamplesDrawer } from "./examples-drawer";
 import { HighlightedLine } from "./highlighted-line";
 import { ImpactPreview } from "./impact-preview";
+import type { IngredientCurationActions } from "./mention-annotator";
 import {
   type MarkDiscoveryAsNoise,
   StructuralPatternPanel,
@@ -35,6 +36,7 @@ import {
 
 import { Badge, Button } from "@peas/components";
 import { ArrowLeft, ChevronLeft, ChevronRight } from "lucide-react";
+import type { DiscoveryPayload } from "@peas/parser/v2";
 
 import { AppLink, useAppNavigation } from "../app-navigation";
 import { InlineError, type MutationAction, useMutation } from "../shared";
@@ -50,7 +52,7 @@ export interface DiscoveryReviewProps {
   /** Confirmation from the previous card ("Taught: …; 12 mentions updated"). */
   taughtMessage?: string | null;
   onApplyDecision?: MutationAction<
-    [payload: DecisionPayload, discoveryId: string],
+    [payload: DecisionPayload, discoveryId: string | null],
     ApplyDecisionResult
   >;
   onDefer?: MutationAction<[discoveryId: string]>;
@@ -62,6 +64,8 @@ export interface DiscoveryReviewProps {
     offset: number,
     limit: number
   ) => Promise<DiscoveryExample[]>;
+  /** Full ingredient card actions for UNKNOWN_FOOD_PHRASE full-add. */
+  ingredientCuration?: IngredientCurationActions;
 }
 
 function isTyping(target: EventTarget | null): boolean {
@@ -84,8 +88,34 @@ function teachHref(id: string | null, message: string): string {
   return id ? `/teach/${id}${query}` : `/teach${query}`;
 }
 
+const TOKEN_TEACH_TYPES = new Set([
+  "UNKNOWN_FOOD_PHRASE",
+  "UNKNOWN_MODIFIER",
+]);
+
+function tokenTeachCanvas(
+  discovery: TeachDiscovery,
+  examples: DiscoveryExample[]
+): { lineText: string; span: DiscoveryExample["span"] } | null {
+  const example = examples[0];
+  if (example)
+    return { lineText: example.lineText, span: example.span };
+  const payload = discovery.payload as DiscoveryPayload;
+  if (payload.type === "UNKNOWN_FOOD_PHRASE")
+    return {
+      lineText: payload.phrase,
+      span: { start: 0, end: payload.phrase.length, text: payload.phrase },
+    };
+  if (payload.type === "UNKNOWN_MODIFIER")
+    return {
+      lineText: payload.token,
+      span: { start: 0, end: payload.token.length, text: payload.token },
+    };
+  return null;
+}
+
 /**
- * The focused review card (Phase 4f): the discovery, its examples, the decision options, and the live impact preview. Keyboard: `j`/`k` next and previous, `1`-`9` pick an option, `e` examples, `Enter` apply, `d` defer; shortcuts pause while typing in a field.
+ * The focused review card: examples, token teach session for unknown foods and modifiers (or decision options for other types), and live impact preview. Keyboard: `j`/`k` next and previous, `e` examples, `d` defer; `1`-`9` and Enter apply on legacy option cards.
  */
 export function DiscoveryReviewPageContent({
   discovery,
@@ -100,16 +130,34 @@ export function DiscoveryReviewPageContent({
   onPreviewDecision,
   onSearchConcepts,
   onLoadExamples,
+  ingredientCuration,
 }: DiscoveryReviewProps): ReactNode {
   const { push } = useAppNavigation();
   const headingRef = useRef<HTMLHeadingElement>(null);
   const isStructural = discovery.type === "STRUCTURAL_PATTERN";
+  const usesTokenTeach = TOKEN_TEACH_TYPES.has(discovery.type);
+  const teachCanvas = useMemo(
+    () => (usesTokenTeach ? tokenTeachCanvas(discovery, examples) : null),
+    [usesTokenTeach, discovery, examples]
+  );
   const options = useMemo(
     () =>
-      isStructural
+      isStructural || usesTokenTeach
         ? []
-        : decisionOptionsFor(discovery, vocabulary, onSearchConcepts),
-    [isStructural, discovery, vocabulary, onSearchConcepts]
+        : decisionOptionsFor(
+            discovery,
+            vocabulary,
+            onSearchConcepts,
+            examples[0]?.mentionId ?? null
+          ),
+    [
+      isStructural,
+      usesTokenTeach,
+      discovery,
+      vocabulary,
+      onSearchConcepts,
+      examples,
+    ]
   );
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [payload, setPayload] = useState<DecisionPayload | null>(() =>
@@ -160,7 +208,7 @@ export function DiscoveryReviewPageContent({
   }, [payload, onPreviewDecision]);
 
   const handleApply = useCallback(async () => {
-    if (!payload || apply.isPending) return;
+    if (!payload || apply.isPending || usesTokenTeach) return;
     const result = await apply.run(payload, discovery.id);
     if (!result.success || !result.data) return;
     const {
@@ -175,7 +223,14 @@ export function DiscoveryReviewPageContent({
         ? `${summary}; many mentions are affected, run: ${reinterpretCommand}`
         : `${summary}; many mentions are affected and are being updated in the background`;
     push(teachHref(nextId, message));
-  }, [apply, discovery.id, nextId, payload, push]);
+  }, [apply, discovery.id, usesTokenTeach, nextId, payload, push]);
+
+  const handleFoodComplete = useCallback(
+    (summary: string) => {
+      push(teachHref(nextId, summary));
+    },
+    [nextId, push]
+  );
 
   const handleDefer = useCallback(async () => {
     if (defer.isPending) return;
@@ -200,6 +255,7 @@ export function DiscoveryReviewPageContent({
       else if (event.key === "e") setExamplesOpen(true);
       else if (event.key === "d" && onDefer) void handleDefer();
       else if (
+        !usesTokenTeach &&
         event.key === "Enter" &&
         !(
           event.target instanceof HTMLButtonElement ||
@@ -208,7 +264,7 @@ export function DiscoveryReviewPageContent({
       ) {
         event.preventDefault();
         void handleApply();
-      } else if (/^[1-9]$/.test(event.key)) {
+      } else if (!usesTokenTeach && /^[1-9]$/.test(event.key)) {
         const index = Number(event.key) - 1;
         if (index < options.length) setSelectedIndex(index);
       } else return;
@@ -219,6 +275,7 @@ export function DiscoveryReviewPageContent({
     examplesOpen,
     handleApply,
     handleDefer,
+    usesTokenTeach,
     nextId,
     onDefer,
     options.length,
@@ -345,6 +402,20 @@ export function DiscoveryReviewPageContent({
               />
               <InlineError message={defer.error} />
             </>
+          ) : usesTokenTeach && teachCanvas && onApplyDecision ? (
+            <DiscoveryFoodAnnotator
+              discoveryId={discovery.id}
+              lineText={teachCanvas.lineText}
+              span={teachCanvas.span}
+              vocabulary={vocabulary}
+              onApplyDecision={onApplyDecision}
+              onSearchConcepts={onSearchConcepts}
+              onPreviewDecision={onPreviewDecision}
+              ingredientCuration={ingredientCuration}
+              onComplete={handleFoodComplete}
+              onPayloadChange={setPayload}
+              deferButton={deferButton}
+            />
           ) : (
             <form
               onSubmit={(event) => {
@@ -375,6 +446,9 @@ export function DiscoveryReviewPageContent({
               <InlineError message={apply.error ?? defer.error} />
             </form>
           )}
+          {usesTokenTeach ? (
+            <InlineError message={defer.error} />
+          ) : null}
         </div>
 
         {isStructural ? null : (
@@ -406,7 +480,9 @@ export function DiscoveryReviewPageContent({
         <p className="text-xs text-greyscale-600">
           {isStructural
             ? "Shortcuts: j/k move, e examples, d defer"
-            : "Shortcuts: j/k move, 1–9 choose, e examples, Enter apply, d defer"}
+            : usesTokenTeach
+              ? "Shortcuts: j/k move, e examples, d defer"
+              : "Shortcuts: j/k move, 1–9 choose, e examples, Enter apply, d defer"}
         </p>
         {nextId ? (
           <AppLink

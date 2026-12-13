@@ -57,6 +57,7 @@ export const JOB_COMPLETION_DOMAINS: readonly InvalidationDomain[] = [
   "NOTE_DETAIL",
   "RECIPES",
   "RECIPE_DETAIL",
+  "RECIPE_TAXONOMY",
   "IMPORT_STATS",
   "DASHBOARD_STATS",
   "DISCOVERIES",
@@ -64,6 +65,8 @@ export const JOB_COMPLETION_DOMAINS: readonly InvalidationDomain[] = [
   "CONCEPT_DETAIL",
   "MENTIONS",
   "CORPUS_HEALTH",
+  "IMPORT_REVIEW",
+  "STRUCTURE_REVIEW",
 ];
 
 export const MAX_EFFECT_REFS = 100;

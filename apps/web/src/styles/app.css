@@ -21,11 +21,17 @@
 }
 
 @layer base {
+  /*
+   * Pin the document to the viewport. Without overflow:hidden, content inside
+   * main's overflow:auto still expands html.scrollHeight and the window scrolls
+   * into empty space below the app shell.
+   */
   html,
   body {
     margin: 0;
     padding: 0;
     height: 100%;
+    overflow: hidden;
     font-family: var(--font-source-sans);
   }
 

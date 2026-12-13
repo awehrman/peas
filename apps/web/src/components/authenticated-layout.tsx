@@ -69,7 +69,12 @@ export function AuthenticatedLayout({
 
   return (
     <RouterNavigationProvider>
-      <div className="flex h-screen">
+      {/*
+        Fixed to the viewport so tall note content inside main cannot expand
+        html.scrollHeight and create empty document scroll below the app.
+        min-h-0 lets flex children shrink so main scrolls instead of growing.
+      */}
+      <div className="fixed inset-0 flex overflow-hidden">
         <ResponsiveNavigation
           navigationItems={navigationItems}
           LinkComponent={RouterLink}
@@ -77,9 +82,9 @@ export function AuthenticatedLayout({
           signOut={signOut}
           user={{ username: viewer.username, avatarUrl: viewer.avatarUrl }}
         />
-        <div className="flex h-screen flex-1 flex-col">
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
           <Header routeName={getRouteName(pathname)} />
-          <main className="flex-1 overflow-auto px-6 py-6 md:px-8 md:py-8">
+          <main className="min-h-0 flex-1 overflow-auto px-6 py-6 md:px-8 md:py-8">
             <div className="mx-auto w-full max-w-7xl">
               <ErrorBoundary
                 FallbackComponent={ContentErrorFallback}

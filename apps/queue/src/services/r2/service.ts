@@ -50,12 +50,9 @@ export class R2Service {
 
       const result = await this.client.send(command);
 
-      // Generate a presigned URL for accessing the file
-      const url = await this.generatePresignedDownloadUrl(key);
-
       return {
         key,
-        url,
+        url: this.getPublicUrl(key),
         size: fileStats.size,
         etag: result.ETag?.replace(/"/g, ""), // Remove quotes from ETag
       };
@@ -85,12 +82,9 @@ export class R2Service {
 
       const result = await this.client.send(command);
 
-      // Generate a presigned URL for accessing the file
-      const url = await this.generatePresignedDownloadUrl(key);
-
       return {
         key,
-        url,
+        url: this.getPublicUrl(key),
         size: buffer.length,
         etag: result.ETag?.replace(/"/g, ""),
       };
@@ -188,14 +182,13 @@ export class R2Service {
   }
 
   /**
-   * Get the public URL for a file
+   * Durable public URL for a stored object. Prefer R2_PUBLIC_URL (r2.dev or custom domain with public reads); the account endpoint fallback is only useful when that bucket/path is publicly readable.
    */
   private getPublicUrl(key: string): string {
     if (this.config.publicUrl) {
-      return `${this.config.publicUrl}/${key}`;
+      return `${this.config.publicUrl.replace(/\/+$/, "")}/${key}`;
     }
 
-    // Fallback to R2 public URL format
     return `https://${this.config.accountId}.r2.cloudflarestorage.com/${this.config.bucketName}/${key}`;
   }
 

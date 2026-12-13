@@ -99,6 +99,7 @@ function renderPage(
 describe("StructureReviewPageContent", () => {
   it("shows each line in context with where it was filed, the proposal, and the evidence", () => {
     renderPage();
+    expect(screen.getByText("Rules in play")).toBeInTheDocument();
     const card = screen.getByRole("article", { name: "Cream sauce" });
     expect(
       within(card).getByRole("link", { name: "Cream sauce" })
@@ -114,6 +115,9 @@ describe("StructureReviewPageContent", () => {
     const evidence = within(card).getByRole("list", { name: "Evidence" });
     expect(evidence).toHaveTextContent("colon heading");
     expect(evidence).not.toHaveTextContent("importer section");
+    expect(
+      within(card).getByRole("link", { name: "Mark as composed food" })
+    ).toHaveAttribute("href", "/notes/n1?compose=sauce");
   });
 
   it("approves, rejects, and changes a line", async () => {

@@ -4,41 +4,88 @@ import type { ReactNode } from "react";
 
 import { cn } from "@peas/components";
 
-/** Each role has a text style plus an underline pattern, so color is never the only cue. */
-const ROLE_STYLES: Record<string, { className: string; label: string }> = {
+interface RoleStyle {
+  className: string;
+  pillClassName: string;
+  label: string;
+}
+
+/**
+ * Lexicon roles: colored underline on the line; matching pill in the legend.
+ * Label “ingredient” is the user-facing name for FOOD.
+ */
+const ROLE_STYLES = {
   FOOD: {
     className:
-      "font-semibold text-greyscale-900 underline decoration-2 underline-offset-4",
-    label: "food",
+      "font-medium text-emerald-900 underline decoration-emerald-500 decoration-2 underline-offset-2",
+    pillClassName: "bg-emerald-100 text-emerald-900",
+    label: "ingredient",
   },
   ATTRIBUTE: {
     className:
-      "text-blue-800 underline decoration-dotted decoration-2 underline-offset-4",
+      "font-medium text-sky-900 underline decoration-sky-500 decoration-2 underline-offset-2",
+    pillClassName: "bg-sky-100 text-sky-900",
     label: "attribute",
   },
   PREPARATION: {
     className:
-      "italic text-amber-900 underline decoration-dashed underline-offset-4",
+      "font-medium text-yellow-900 underline decoration-yellow-500 decoration-2 underline-offset-2",
+    pillClassName: "bg-yellow-100 text-yellow-900",
     label: "preparation",
   },
-  DEGREE: { className: "italic text-amber-800", label: "degree" },
-  MEASUREMENT_MODIFIER: {
-    className: "text-indigo-800 underline decoration-double underline-offset-4",
-    label: "measurement modifier",
+  DEGREE: {
+    className:
+      "font-medium text-orange-900 underline decoration-orange-500 decoration-2 underline-offset-2",
+    pillClassName: "bg-orange-100 text-orange-900",
+    label: "degree",
   },
-  INSTRUCTION: { className: "text-greyscale-700 italic", label: "instruction" },
+  MEASUREMENT_MODIFIER: {
+    className:
+      "font-medium text-violet-900 underline decoration-violet-500 decoration-2 underline-offset-2",
+    pillClassName: "bg-violet-100 text-violet-900",
+    label: "measurement",
+  },
+  INSTRUCTION: {
+    className:
+      "font-medium text-slate-800 underline decoration-slate-500 decoration-2 underline-offset-2",
+    pillClassName: "bg-slate-200 text-slate-800",
+    label: "instruction",
+  },
+  COMMENT: {
+    className:
+      "font-medium text-teal-800 underline decoration-teal-500 decoration-2 decoration-dashed underline-offset-2",
+    pillClassName: "bg-teal-100 text-teal-900",
+    label: "comment",
+  },
   UNKNOWN: {
     className:
-      "text-error-800 underline decoration-wavy decoration-error-600 underline-offset-4",
+      "font-medium text-rose-900 underline decoration-rose-500 decoration-2 underline-offset-2",
+    pillClassName: "bg-rose-100 text-rose-900",
     label: "unknown",
   },
-};
+} as const satisfies Record<string, RoleStyle>;
 
-function styleFor(token: SyntaxToken) {
+function roleStyle(role: string): RoleStyle | undefined {
+  return Object.hasOwn(ROLE_STYLES, role)
+    ? ROLE_STYLES[role as keyof typeof ROLE_STYLES]
+    : undefined;
+}
+
+function styleFor(token: SyntaxToken): RoleStyle | undefined {
   if (token.kind === "UNKNOWN") return ROLE_STYLES.UNKNOWN;
   const role =
-    token.roles.find((candidate) => ROLE_STYLES[candidate]) ?? token.roles[0];
-  return role ? ROLE_STYLES[role] : undefined;
+    token.roles.find((candidate) => roleStyle(candidate)) ?? token.roles[0];
+  return role ? roleStyle(role) : undefined;
+}
+
+/** Pill background/text classes for a lexicon role (or UNKNOWN kind). */
+export function rolePillClassName(
+  roles: readonly string[],
+  kind?: string
+): string | undefined {
+  if (kind === "UNKNOWN") return ROLE_STYLES.UNKNOWN.pillClassName;
+  const role = roles.find((candidate) => roleStyle(candidate)) ?? roles[0];
+  return role ? roleStyle(role)?.pillClassName : undefined;
 }
 
 interface Piece {
@@ -80,7 +127,7 @@ function pieces(
 }
 
 /**
- * A raw line with its words styled by lexicon role (food, attribute, preparation, unknown, ...) and optional marked spans, such as the phrase a discovery is about. Screen readers hear each role after the word.
+ * A raw line with its words styled by lexicon role (ingredient, attribute, preparation, unknown, ...) and optional marked spans, such as the phrase a discovery is about. Screen readers hear each role after the word.
  *
  * @example
  * <HighlightedLine text="1 lb boneless chicken thighs" tokens={mention.tokens} />
@@ -98,7 +145,7 @@ export function HighlightedLine({
   className?: string;
 }): ReactNode {
   return (
-    <span className={cn("leading-7", className)}>
+    <span className={cn("leading-6", className)}>
       {pieces(text, tokens, marks).map((piece, index) => {
         const style = piece.token ? styleFor(piece.token) : undefined;
         const content = (
@@ -124,19 +171,25 @@ export function HighlightedLine({
   );
 }
 
-/** What each highlight style means. */
+/** Compact colored pills for each highlight role. */
 export function RoleLegend(): ReactNode {
   return (
-    <dl
+    <ul
       aria-label="Highlight legend"
-      className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-greyscale-700"
+      className="flex flex-wrap gap-1 text-xs"
     >
       {Object.entries(ROLE_STYLES).map(([role, style]) => (
-        <div key={role} className="flex items-center gap-1">
-          <dt className={style.className}>Abc</dt>
-          <dd>{style.label}</dd>
-        </div>
+        <li key={role}>
+          <span
+            className={cn(
+              "inline-flex items-center rounded-full px-2 py-0.5 font-medium",
+              style.pillClassName
+            )}
+          >
+            {style.label}
+          </span>
+        </li>
       ))}
-    </dl>
+    </ul>
   );
 }

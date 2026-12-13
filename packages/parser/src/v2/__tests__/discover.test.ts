@@ -87,6 +87,148 @@ describe("discover", () => {
     });
   });
 
+  it("asks for composed foods on yield-from when part words are known FOOD_PART", () => {
+    const withParts = semanticContext((fixture) => ({
+      ...fixture,
+      entries: [
+        ...fixture.entries,
+        {
+          id: fixtureId("entry:orange"),
+          text: "orange",
+          role: "FOOD",
+          concept: "orange",
+        },
+        {
+          id: fixtureId("entry:zest-part"),
+          text: "zest",
+          role: "FOOD_PART",
+          valueKey: "zest",
+        },
+        {
+          id: fixtureId("entry:juice-part"),
+          text: "juice",
+          role: "FOOD_PART",
+          valueKey: "juice",
+        },
+      ],
+      ontology: {
+        ...fixture.ontology,
+        concepts: [...fixture.ontology.concepts, "orange"],
+      },
+    }));
+    const line = processIngredientLine(
+      "Zest and juice of 1 orange",
+      withParts
+    );
+    const keys = discover(line, withParts).map(
+      (discovery) =>
+        `${discovery.payload.type}|${(discovery.payload as { phrase?: string }).phrase ?? discovery.key}`
+    );
+    expect(keys).toEqual(
+      expect.arrayContaining([
+        "UNKNOWN_FOOD_PHRASE|orange zest",
+        "UNKNOWN_FOOD_PHRASE|orange juice",
+      ])
+    );
+    expect(keys.some((key) => /\|zest$/.test(key))).toBe(false);
+  });
+
+  it("still discovers calamansi juice when juice is an active FOOD_PART", () => {
+    const withPart = semanticContext((fixture) => ({
+      ...fixture,
+      entries: [
+        ...fixture.entries,
+        {
+          id: fixtureId("entry:juice-part-active"),
+          text: "juice",
+          role: "FOOD_PART",
+          valueKey: "juice",
+        },
+      ],
+    }));
+    const [discovery] = discover(
+      processIngredientLine("3 tablespoons calamansi juice", withPart),
+      withPart
+    );
+    expect(discovery).toMatchObject({
+      payload: {
+        type: "UNKNOWN_FOOD_PHRASE",
+        phrase: "calamansi juice",
+        headToken: "juice",
+      },
+    });
+  });
+
+  it("treats an orphan FOOD_PART as an unknown food so ground cloves is teachable", () => {
+    const withParts = semanticContext((fixture) => ({
+      ...fixture,
+      entries: [
+        ...fixture.entries,
+        {
+          id: fixtureId("entry:ground-attr"),
+          text: "ground",
+          role: "ATTRIBUTE",
+          attribute: "form:ground",
+        },
+        {
+          id: fixtureId("entry:cloves-part"),
+          text: "cloves",
+          role: "FOOD_PART",
+          valueKey: "clove",
+        },
+        {
+          id: fixtureId("entry:garlic"),
+          text: "garlic",
+          role: "FOOD",
+          concept: "garlic",
+        },
+      ],
+      ontology: {
+        ...fixture.ontology,
+        concepts: [...fixture.ontology.concepts, "garlic"],
+      },
+    }));
+
+    const groundCloves = processIngredientLine(
+      "1/8 teaspoon ground cloves",
+      withParts
+    );
+    expect(groundCloves.mentions[0]).toMatchObject({
+      status: "UNRESOLVED",
+      resolution: {
+        candidates: [],
+        unresolved: [{ text: "cloves" }],
+      },
+    });
+    expect(discover(groundCloves, withParts)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          payload: {
+            type: "UNKNOWN_FOOD_PHRASE",
+            phrase: "cloves",
+            headToken: "cloves",
+            neighbors: ["ground"],
+            suggestedHeadConceptIds: [],
+          },
+        }),
+      ])
+    );
+
+    // Count unit "cloves" + food "garlic": part lexicon does not steal the food.
+    const clovesGarlic = processIngredientLine(
+      "3 cloves garlic, minced",
+      withParts
+    );
+    expect(clovesGarlic.mentions[0]?.status).toBe("AUTO_RESOLVED");
+    expect(
+      discover(clovesGarlic, withParts).some(
+        (discovery) =>
+          discovery.payload.type === "UNKNOWN_FOOD_PHRASE" &&
+          (discovery.payload as { phrase?: string }).phrase === "cloves"
+      )
+    ).toBe(false);
+  });
+
   it("reports unknown words next to known lexemes, with roles suggested by position and spelling", () => {
     expect(discoveriesFor("2 cups organic milk")).toEqual([
       expect.objectContaining({
@@ -115,8 +257,10 @@ describe("discover", () => {
     ).toMatchObject({ suggestedRoles: ["PREPARATION", "ATTRIBUTE"] });
   });
 
-  it("ignores unknown trailing words that touch nothing known", () => {
-    expect(summary("1 cup whole milk, plus extra for serving")).toEqual([]);
+  it("queues leftover trailing unknowns as resolution review once the food head resolved", () => {
+    expect(summary("1 cup whole milk, plus extra for serving")).toEqual([
+      "RESOLUTION_REVIEW|whole milk|plus extra|serving",
+    ]);
   });
 
   it("asks how to read an attribute with several applicable meanings", () => {
@@ -166,6 +310,67 @@ describe("discover", () => {
         },
       }),
     ]);
+  });
+
+  it("queues needs-review and unresolved leftovers as resolution review", () => {
+    const withBoth = semanticContext((fixture) => ({
+      ...fixture,
+      entries: [
+        ...fixture.entries,
+        {
+          id: fixtureId("entry:venison-chops"),
+          text: "venison chops",
+          role: "FOOD",
+          concept: "venison-chops",
+        },
+        {
+          id: fixtureId("entry:antelope-chops"),
+          text: "antelope chops",
+          role: "FOOD",
+          concept: "antelope-chops",
+        },
+        {
+          id: fixtureId("entry:large"),
+          text: "large",
+          role: "ATTRIBUTE",
+          attributeValue: "size:large",
+        },
+      ],
+      ontology: {
+        ...fixture.ontology,
+        concepts: [
+          ...fixture.ontology.concepts,
+          "venison-chops",
+          "antelope-chops",
+        ],
+      },
+    }));
+    const orLine =
+      "frenched antelope chops or large venison chops (about 3 lb.)";
+    const orDiscoveries = discover(
+      processIngredientLine(orLine, withBoth),
+      withBoth
+    );
+    expect(
+      orDiscoveries.some(
+        (discovery) => discovery.payload.type === "RESOLUTION_REVIEW"
+      )
+    ).toBe(true);
+
+    const leftover = discoveriesFor(
+      "1 cup whole milk, plus extra for serving"
+    ).find((discovery) => discovery.payload.type === "RESOLUTION_REVIEW");
+    expect(leftover).toMatchObject({
+      payload: {
+        type: "RESOLUTION_REVIEW",
+        phrase: "whole milk",
+        conceptId: expect.any(String),
+        mentionId: null,
+        unresolved: expect.arrayContaining(["plus extra", "serving"]),
+      },
+    });
+
+    expect(summary("1 cup finely chopped parsley")).toEqual([]);
   });
 
   it("finds nothing for fully explained lines and is deterministic", () => {
@@ -255,8 +460,58 @@ describe("discover edge cases", () => {
     expect(summary("1 (14 oz) can")).toEqual([]);
   });
 
-  it("finds no food phrase when the line ends in a known modifier, and no ambiguity for alternatives that name one food each", () => {
+  it("finds no food phrase when the line ends in a known modifier, and queues or-alternatives for resolution review", () => {
     expect(summary("1 cup finely")).toEqual([]);
-    expect(summary("1 cup milk or salt")).toEqual([]);
+    expect(summary("1 cup milk or salt")).toEqual([
+      "RESOLUTION_REVIEW|milk|alternative:or",
+    ]);
+  });
+
+  it("queues the unmatched side of an or-alternative as an unknown food phrase", () => {
+    const withVenison = semanticContext((fixture) => ({
+      ...fixture,
+      entries: [
+        ...fixture.entries,
+        {
+          id: fixtureId("entry:venison-chops"),
+          text: "venison chops",
+          role: "FOOD",
+          concept: "venison-chops",
+        },
+        {
+          id: fixtureId("entry:large"),
+          text: "large",
+          role: "ATTRIBUTE",
+          attributeValue: "size:large",
+        },
+      ],
+      ontology: {
+        ...fixture.ontology,
+        concepts: [...fixture.ontology.concepts, "venison-chops"],
+      },
+    }));
+    const line =
+      "frenched antelope chops or large venison chops (about 3 lb.)";
+    const discoveries = discover(
+      processIngredientLine(line, withVenison),
+      withVenison
+    );
+
+    expect(
+      discoveries.map(
+        (discovery) => `${discovery.payload.type}|${discovery.key}`
+      )
+    ).toContain("UNKNOWN_FOOD_PHRASE|frenched antelope chops");
+    expect(discoveries).toContainEqual(
+      expect.objectContaining({
+        key: "frenched antelope chops",
+        span: { start: 0, end: 23, text: "frenched antelope chops" },
+        payload: expect.objectContaining({
+          type: "UNKNOWN_FOOD_PHRASE",
+          phrase: "frenched antelope chops",
+          headToken: "chops",
+        }),
+      })
+    );
   });
 });

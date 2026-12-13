@@ -1,4 +1,3 @@
-"use client";
 
 import { ConceptCard } from "./concept-card";
 import type { ConceptDetail, ConceptEditActions } from "./types";
@@ -30,7 +29,7 @@ export interface ConceptDetailProps extends ConceptEditActions {
   recipesHref?: string;
   /** The relationship graph centered on this concept. */
   graphHref?: string;
-  /** Where the back link goes; admins return to the concepts workbench, everyone else to the ingredients list. */
+  /** Where the back link goes; defaults to the Concepts list. */
   backLink?: { href: string; label: string };
   onApplyDecision?: MutationAction<
     [payload: DecisionPayload, discoveryId: string | null],
@@ -69,7 +68,7 @@ export function ConceptDetailPageContent({
   concept,
   recipesHref,
   graphHref,
-  backLink = { href: "/concepts", label: "All concepts" },
+  backLink = { href: "/ingredients", label: "All ingredients" },
   onApplyDecision,
   onSearchConcepts,
   onPreview,
@@ -116,7 +115,7 @@ export function ConceptDetailPageContent({
             <span>
               Merged into{" "}
               <AppLink
-                href={`/concepts/${concept.mergedInto.id}`}
+                href={`/ingredients?id=${encodeURIComponent(concept.mergedInto.id)}`}
                 className="text-primary underline underline-offset-2"
               >
                 {concept.mergedInto.canonicalName}

@@ -6,7 +6,10 @@ export type PossibleTypesResultData = {
       "CleanupAllDataPayload",
       "CreateCategoryPayload",
       "CreateIngredientPayload",
+      "EnsureGrammarReviewPayload",
       "MarkNoisePayload",
+      "MarkNoteComponentPayload",
+      "NoteEditPayload",
       "PromoteCompletedNotesPayload",
       "PromoteNotePayload",
       "RefreshDiscoveriesPayload",
@@ -16,7 +19,9 @@ export type PossibleTypesResultData = {
       "SetLineReviewStatusPayload",
       "StartJobPayload",
       "StructureDecisionPayload",
-      "StructurePatternPayload"
+      "StructurePatternPayload",
+      "UnmarkNoteComponentPayload",
+      "UpsertUnitPayload"
     ]
   }
 };
@@ -28,7 +33,10 @@ const result: PossibleTypesResultData = {
       "CleanupAllDataPayload",
       "CreateCategoryPayload",
       "CreateIngredientPayload",
+      "EnsureGrammarReviewPayload",
       "MarkNoisePayload",
+      "MarkNoteComponentPayload",
+      "NoteEditPayload",
       "PromoteCompletedNotesPayload",
       "PromoteNotePayload",
       "RefreshDiscoveriesPayload",
@@ -38,7 +46,9 @@ const result: PossibleTypesResultData = {
       "SetLineReviewStatusPayload",
       "StartJobPayload",
       "StructureDecisionPayload",
-      "StructurePatternPayload"
+      "StructurePatternPayload",
+      "UnmarkNoteComponentPayload",
+      "UpsertUnitPayload"
     ]
   }
 };

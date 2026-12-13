@@ -22,10 +22,7 @@ import {
   getIngredientCardCounts,
   listIngredientSummaries,
 } from "../../repository/ontology/ingredient-card.js";
-import {
-  previewDecision,
-  reinterpretAffected,
-} from "../../repository/ontology/preview.js";
+import { previewDecision } from "../../repository/ontology/preview.js";
 import { loadResolverSnapshot } from "../../repository/ontology/resolver-context.js";
 import {
   type ModifierSeedEntry,
@@ -45,11 +42,12 @@ function fixture<T>(name: string): T {
   ) as T;
 }
 
-const modifiers = fixture<{ entries: ModifierSeedEntry[] }>(
-  "modifiers.seed.json"
-).entries;
+const modifiers = [
+  ...fixture<{ entries: ModifierSeedEntry[] }>("modifiers.seed.json").entries,
+  ...fixture<{ entries: ModifierSeedEntry[] }>("food-parts.seed.json").entries,
+];
 
-const fileSeed = fixture<StarterFoodsSeed>("starter-foods.seed.json");
+const fileSeed = fixture<StarterFoodsSeed>("starter-foods.test.json");
 /** Most tests need a review queue: chicken drumstick and lemon zest stay proposed. */
 const seed: StarterFoodsSeed = withReviewQueue(fileSeed);
 
@@ -95,6 +93,21 @@ describe.skipIf(!hasTestDatabase)(
 
     afterAll(async () => {
       await resetDatabase();
+    });
+
+    it("no-ops when the production seed file is empty", async () => {
+      const empty = fixture<StarterFoodsSeed>("starter-foods.seed.json");
+      expect(empty.concepts).toEqual([]);
+      expect(await seedStarterFoods(empty)).toEqual({
+        conceptsCreated: 0,
+        entriesCreated: 0,
+        relationshipsCreated: 0,
+        attributesAdded: 0,
+        applicabilityAdded: 0,
+        propertiesAdded: 0,
+        revision: null,
+      });
+      expect(await prisma.foodConcept.count()).toBe(0);
     });
 
     it("seeds names, hierarchy, and applicability once, so real lines resolve", async () => {
@@ -147,11 +160,20 @@ describe.skipIf(!hasTestDatabase)(
       expect(read("1 cup confectioners sugar")?.conceptName).toBe(
         "powdered sugar"
       );
-      expect(read("6 drumsticks")?.status).toBe("UNRESOLVED");
+      expect(read("6 drumsticks")).toMatchObject({
+        status: "AUTO_RESOLVED",
+        conceptName: "chicken drumstick",
+      });
       expect(read("2 cups flour")?.conceptName).toBe("flour");
       expect(read("1 cup all-purpose flour")?.conceptName).toBe(
         "all-purpose flour"
       );
+      expect(read("freshly ground pepper")?.conceptName).toBe("black pepper");
+      expect(read("1 tsp black pepper")?.conceptName).toBe("black pepper");
+      expect(read("1 tsp black peppercorns")).toMatchObject({
+        conceptName: "black peppercorn",
+        attributes: ["form:whole"],
+      });
     });
 
     it("approves every starter food by default, so imports resolve to them and their alternate names right away", async () => {
@@ -210,18 +232,29 @@ describe.skipIf(!hasTestDatabase)(
       });
     });
 
-    it("approves a proposed food: preview, names activated, mentions reinterpreted, and revert", async () => {
+    it("approves a proposed food: concept verified (names already ACTIVE), and revert", async () => {
       await seedStarterFoods(seed);
       await importLines(["6 drumsticks", "4 chicken drumsticks"]);
       const userId = await createUser();
       const drumstick = await conceptNamed("chicken drumstick");
+      expect(
+        await prisma.ingredientMention.count({
+          where: { conceptId: drumstick.id },
+        })
+      ).toBe(2);
+      expect(
+        await prisma.lexiconEntry.count({
+          where: { conceptId: drumstick.id, status: "ACTIVE" },
+        })
+      ).toBeGreaterThan(0);
+
       const payload = {
         type: "APPROVE_CONCEPT" as const,
         conceptId: drumstick.id,
       };
 
       const preview = await previewDecision(payload);
-      expect(preview.counts).toMatchObject({ affected: 2, newlyResolved: 2 });
+      expect(preview.counts.affected).toBe(2);
 
       const applied = await applyDecision({
         payload,
@@ -236,16 +269,6 @@ describe.skipIf(!hasTestDatabase)(
           where: { conceptId: drumstick.id, status: "PROPOSED" },
         })
       ).toBe(0);
-      const reinterpreted = await reinterpretAffected(applied.payload);
-      expect(reinterpreted).toMatchObject({
-        linesReprocessed: 2,
-        needsBackgroundReinterpret: false,
-      });
-      expect(
-        await prisma.ingredientMention.count({
-          where: { conceptId: drumstick.id },
-        })
-      ).toBe(2);
       expect(
         (await listIngredientSummaries("all")).some(
           (item) => item.name === "chicken drumstick"
@@ -264,11 +287,12 @@ describe.skipIf(!hasTestDatabase)(
       expect(await conceptNamed("chicken drumstick")).toMatchObject({
         status: "PROPOSED",
       });
+      // Create-time ACTIVE names stay ACTIVE; approve was only a concept review stamp.
       expect(
         await prisma.lexiconEntry.count({
           where: { conceptId: drumstick.id, status: "ACTIVE" },
         })
-      ).toBe(0);
+      ).toBeGreaterThan(0);
       expect(
         (await listIngredientSummaries("unreviewed")).map((item) => item.name)
       ).toContain("chicken drumstick");

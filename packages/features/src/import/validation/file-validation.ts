@@ -46,8 +46,8 @@ export const fileValidationSchema = z
         return true;
       }
 
-      // Binary images without extensions (will be validated server-side)
-      if (!fileName.includes(".") && file.type === "") {
+      // Evernote resource blobs: extensionless, empty or octet-stream type (validated server-side)
+      if (isExtensionlessBinaryImage(fileName, file.type)) {
         return true;
       }
       return false;
@@ -66,14 +66,16 @@ export const fileListValidationSchema = z
   .min(1, UPLOAD_ERROR_MESSAGES.NO_FILES_SELECTED)
   .refine(
     (files) => {
-      const imageCount = files.filter(
-        (file) =>
+      const imageCount = files.filter((file) => {
+        const fileName = file.name.split("/").pop() || file.name;
+        return (
           (SUPPORTED_FILE_TYPES.IMAGE_MIME_TYPES as readonly string[]).includes(
             file.type
           ) ||
-          FILE_PATTERNS.IMAGE_FILE.test(file.name) ||
-          (!file.name.includes(".") && file.type === "")
-      ).length;
+          FILE_PATTERNS.IMAGE_FILE.test(fileName) ||
+          isExtensionlessBinaryImage(fileName, file.type)
+        );
+      }).length;
       return imageCount <= UPLOAD_LIMITS.MAX_IMAGES;
     },
     {
@@ -112,6 +114,16 @@ export interface DirectoryValidationResult {
   groups: FileGroup[];
   errors: string[];
   ignoredFiles: string[];
+}
+
+/** Evernote names resource blobs "Evernote" with no extension; browsers may leave type empty or use octet-stream. */
+function isExtensionlessBinaryImage(fileName: string, type: string): boolean {
+  if (fileName.includes(".")) return false;
+  return (
+    type === "" ||
+    type === "application/octet-stream" ||
+    type === "application/octetstream"
+  );
 }
 
 /**

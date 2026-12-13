@@ -12,6 +12,7 @@ import type {
   UploadBatch,
   UploadState,
 } from "../types/import-types";
+import { unknownLinePercent } from "../../notes/unknown-line-percent";
 
 export type ImportRowStatus =
   | "notUploaded"
@@ -45,6 +46,9 @@ export interface ImportRow {
   source?: string;
   noteId?: string;
   steps: ImportRowStep[];
+  /** Share of ingredient + instruction rows with unknown ingredient text; set once import finishes. */
+  unknownPercent: number | null;
+  parsedUnknownCount: number | null;
 }
 
 /**
@@ -219,12 +223,15 @@ export function formatSource(source: string): { label: string; href?: string } {
 }
 
 function buildRow(id: string, { batch, card, isUploading, isPending }: RowInputs): ImportRow {
+  const unknown = unknownStatsFromCard(card);
   const base = {
     id,
     title: card?.title ?? batch?.directoryName ?? "Untitled note",
     thumbnailUrl: card?.thumbnailUrl,
     source: card?.source,
     noteId: card?.noteId,
+    unknownPercent: unknown.percent,
+    parsedUnknownCount: unknown.count,
   };
 
   if (batch?.errorMessage) {
@@ -268,6 +275,28 @@ function buildRow(id: string, { batch, card, isUploading, isPending }: RowInputs
       : describeCurrentStep(card),
     errorMessage: failedStep ? card.status[failedStep].errorMessage : undefined,
     steps: buildSteps(card, "done"),
+  };
+}
+
+function unknownStatsFromCard(card: ImportCard | undefined): {
+  percent: number | null;
+  count: number | null;
+} {
+  if (
+    !card ||
+    card.parsedUnknownCount === undefined ||
+    card.ingredientLineCount === undefined ||
+    card.instructionLineCount === undefined
+  ) {
+    return { percent: null, count: null };
+  }
+  return {
+    percent: unknownLinePercent(
+      card.parsedUnknownCount,
+      card.ingredientLineCount,
+      card.instructionLineCount
+    ),
+    count: card.parsedUnknownCount,
   };
 }
 

@@ -1,4 +1,3 @@
-"use client";
 
 import { FileInput } from "./file-input";
 import { Placeholder } from "./placeholder";

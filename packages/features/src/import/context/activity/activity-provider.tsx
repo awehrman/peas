@@ -1,4 +1,3 @@
-"use client";
 
 import { activityBatchReducer, defaultActivityState } from "./activity-reducer";
 

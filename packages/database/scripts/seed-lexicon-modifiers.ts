@@ -1,9 +1,9 @@
 #!/usr/bin/env tsx
 /**
- * Loads the reviewed modifier seed (packages/parser/fixtures/lexicon/modifiers.seed.json) as ACTIVE lexicon entries. Safe to run repeatedly. Run `db:seed:ontology` first.
+ * Loads the reviewed modifier seed and compositional food-part words as ACTIVE lexicon entries. Safe to run repeatedly. Run `db:seed:ontology` first.
  *
  * Usage:
- *   yarn workspace @peas/database db:seed:modifiers [path/to/seed.json]
+ *   yarn workspace @peas/database db:seed:modifiers [path/to/modifiers.seed.json]
  */
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -15,19 +15,31 @@ import {
   seedLexiconModifiers,
 } from "../src/seed/lexicon-modifiers.js";
 
-const defaultPath = join(
+const fixturesDir = join(
   dirname(fileURLToPath(import.meta.url)),
-  "../../parser/fixtures/lexicon/modifiers.seed.json"
+  "../../parser/fixtures/lexicon"
 );
-const seedPath = process.argv[2] ? resolve(process.argv[2]) : defaultPath;
-const seed = JSON.parse(readFileSync(seedPath, "utf8")) as {
-  entries: ModifierSeedEntry[];
-};
+const modifiersPath = process.argv[2]
+  ? resolve(process.argv[2])
+  : join(fixturesDir, "modifiers.seed.json");
+const foodPartsPath = join(fixturesDir, "food-parts.seed.json");
 
-seedLexiconModifiers(seed.entries)
+function loadEntries(path: string): ModifierSeedEntry[] {
+  const seed = JSON.parse(readFileSync(path, "utf8")) as {
+    entries: ModifierSeedEntry[];
+  };
+  return seed.entries;
+}
+
+const entries = [
+  ...loadEntries(modifiersPath),
+  ...loadEntries(foodPartsPath),
+];
+
+seedLexiconModifiers(entries)
   .then((summary) => {
     console.log(
-      `Modifiers: ${summary.created} created, ${summary.existing} already present` +
+      `Modifiers + food parts: ${summary.created} created, ${summary.existing} already present` +
         (summary.revision === null
           ? " (revision unchanged)"
           : ` at revision ${summary.revision}`)

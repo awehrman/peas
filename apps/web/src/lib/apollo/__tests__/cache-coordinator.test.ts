@@ -89,7 +89,7 @@ const notesPage = () => ({
         title: "Chili",
         status: "COMPLETED",
         duplicateConfidence: null,
-        parsingErrorCount: 0,
+        parsedUnknownCount: 0,
         ingredientLineCount: 3,
         instructionLineCount: 1,
         thumbnailUrl: null,
@@ -121,7 +121,10 @@ const noteDetail = (title = "Chili") => ({
     tags: [],
     ingredientBlocks: [],
     instructions: [],
+    components: [],
+    html: "",
     recipeId: null,
+    currentParserVersion: "2.3.0",
   },
 });
 

@@ -49,7 +49,7 @@ export interface DashboardStats {
 }
 
 /**
- * A food's direct settled mentions (and notes) and its mentions including kinds and parts.
+ * An ingredient's direct settled mentions (and notes) and its mentions including kinds and parts.
  *
  * @example
  * { concept: { id: "0193...", canonicalName: "chicken", status: "VERIFIED" }, directMentions: 3, directNotes: 3, expandedMentions: 15 }

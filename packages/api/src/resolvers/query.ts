@@ -25,10 +25,25 @@ export const Query: QueryResolvers = {
 
   notes: (_parent, args, context) => {
     requireViewer(context);
+    const sort = args.sort?.toLowerCase() as
+      | "title"
+      | "status"
+      | "ingredients"
+      | "instructions"
+      | "unknowns"
+      | "notebook"
+      | "imported"
+      | undefined;
+    const direction = args.direction?.toLowerCase() as
+      | "asc"
+      | "desc"
+      | undefined;
     return getNotesPage({
       status: args.status ?? undefined,
       query: toFilter(args.query),
       page: toPage(args.page),
+      sort,
+      direction,
     });
   },
 

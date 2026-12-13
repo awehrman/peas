@@ -1,11 +1,23 @@
-query NotesPage($status: NoteStatus, $query: String, $page: Int) {
-  notes(status: $status, query: $query, page: $page) {
+query NotesPage(
+  $status: NoteStatus
+  $query: String
+  $page: Int
+  $sort: NoteSortField
+  $direction: SortDirection
+) {
+  notes(
+    status: $status
+    query: $query
+    page: $page
+    sort: $sort
+    direction: $direction
+  ) {
     items {
       id
       title
       status
       duplicateConfidence
-      parsingErrorCount
+      parsedUnknownCount
       ingredientLineCount
       instructionLineCount
       thumbnailUrl
@@ -60,7 +72,17 @@ fragment NoteDetailFields on Note {
   instructions {
     ...InstructionFields
   }
+  components {
+    id
+    blockIndex
+    headingLineId
+    headingText
+    conceptId
+    conceptName
+  }
+  html
   recipeId
+  currentParserVersion
 }
 
 query NoteDetail($id: ID!) {
@@ -82,5 +104,49 @@ mutation PromoteNoteToRecipe($noteId: ID!) {
   promoteNoteToRecipe(noteId: $noteId) {
     ...PayloadFields
     recipeId
+  }
+}
+
+mutation UpdateNoteContent($noteId: ID!, $content: String!) {
+  updateNoteContent(noteId: $noteId, content: $content) {
+    ...PayloadFields
+    parserVersion
+    lineCount
+  }
+}
+
+mutation ReparseNote($noteId: ID!) {
+  reparseNote(noteId: $noteId) {
+    ...PayloadFields
+    parserVersion
+    lineCount
+  }
+}
+
+mutation EnsureGrammarReviewForLine($lineId: ID!) {
+  ensureGrammarReviewForLine(lineId: $lineId) {
+    ...PayloadFields
+    discoveryId
+  }
+}
+
+mutation MarkNoteComponent($input: MarkNoteComponentInput!) {
+  markNoteComponent(input: $input) {
+    ...PayloadFields
+    component {
+      id
+      blockIndex
+      headingLineId
+      headingText
+      conceptId
+      conceptName
+    }
+  }
+}
+
+mutation UnmarkNoteComponent($id: ID!) {
+  unmarkNoteComponent(id: $id) {
+    ...PayloadFields
+    noteId
   }
 }

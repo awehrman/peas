@@ -3,6 +3,7 @@ import { requireCurator } from "./teach";
 import { toPage } from "./validation";
 
 import {
+  type LineLabel,
   type StructureDecision,
   type StructureProposalRecord,
   decideStructurePattern,
@@ -11,7 +12,9 @@ import {
   getStructurePatterns,
   getStructureProposal,
   listStructureProposals,
+  refileNoteLine,
   undoStructureDecision,
+  updateInstructionLineText,
 } from "@peas/database";
 import { z } from "zod";
 
@@ -116,9 +119,22 @@ export const StructureQuery: Pick<
   },
 };
 
+const lineLabelSchema = z.enum([
+  "INGREDIENT",
+  "INSTRUCTION",
+  "SECTION_HEADING",
+  "NOTE",
+  "OTHER",
+]);
+const refileSourceSchema = z.enum(["INGREDIENT", "INSTRUCTION"]);
+
 export const StructureMutation: Pick<
   MutationResolvers,
-  "decideStructureProposal" | "undoStructureDecision" | "decideStructurePattern"
+  | "decideStructureProposal"
+  | "undoStructureDecision"
+  | "decideStructurePattern"
+  | "refileNoteLine"
+  | "updateInstructionLineText"
 > = {
   decideStructureProposal: async (_parent, { id, input }, context) => {
     const viewer = requireCurator(context);
@@ -188,6 +204,55 @@ export const StructureMutation: Pick<
         ...toFailurePayload(error),
         applied: null,
         skipped: null,
+      };
+    }
+  },
+
+  refileNoteLine: async (_parent, { lineId, source, label }, context) => {
+    const viewer = requireCurator(context);
+    try {
+      const result = await refileNoteLine(
+        {
+          lineId: uuidSchema.parse(lineId),
+          source: refileSourceSchema.parse(source),
+          label: lineLabelSchema.parse(label) as LineLabel,
+        },
+        viewer.id
+      );
+      const record = await getStructureProposal(result.proposalId);
+      return {
+        __typename: "StructureDecisionPayload",
+        success: true,
+        message: `Filed as ${label.toLowerCase().replace(/_/g, " ")}`,
+        proposal: record ? toProposal(record) : null,
+        effect: noteEffect(result.noteId),
+      };
+    } catch (error) {
+      return {
+        __typename: "StructureDecisionPayload",
+        ...toFailurePayload(error),
+        proposal: null,
+      };
+    }
+  },
+
+  updateInstructionLineText: async (_parent, { lineId, text }, context) => {
+    requireCurator(context);
+    try {
+      const result = await updateInstructionLineText(
+        uuidSchema.parse(lineId),
+        text
+      );
+      return {
+        __typename: "BasicPayload",
+        success: true,
+        message: "Instruction updated",
+        effect: noteEffect(result.noteId),
+      };
+    } catch (error) {
+      return {
+        __typename: "BasicPayload",
+        ...toFailurePayload(error),
       };
     }
   },

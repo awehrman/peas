@@ -77,7 +77,7 @@ export class PerformanceOptimizer {
       enableMemoryTracking: true,
       enableCpuTracking: true,
       slowOperationThreshold: 1000, // 1 second
-      memoryThreshold: 100 * 1024 * 1024, // 100MB
+      memoryThreshold: 500 * 1024 * 1024, // 500MB
       maxMetricsHistory: 1000,
       ...options,
     };

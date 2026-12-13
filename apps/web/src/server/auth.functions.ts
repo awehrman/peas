@@ -14,7 +14,22 @@ import {
   validateSignUpCode,
 } from "@peas/api/auth";
 import { createServerFn } from "@tanstack/react-start";
-import { getCookie, setCookie } from "@tanstack/react-start/server";
+import {
+  getCookie,
+  getRequest,
+  setCookie,
+} from "@tanstack/react-start/server";
+
+function clientKeyFromRequest(): string {
+  try {
+    const request = getRequest();
+    const forwarded = request.headers.get("x-forwarded-for");
+    if (forwarded) return forwarded.split(",")[0]?.trim() || "unknown";
+    return request.headers.get("x-real-ip") || "unknown";
+  } catch {
+    return "unknown";
+  }
+}
 
 /** What the app shell needs about the signed-in user. */
 export interface ViewerSummary {
@@ -93,12 +108,18 @@ function finishCredentials(result: CredentialResult): CredentialFormState {
 export const loginFn = createServerFn({ method: "POST" })
   .validator(formFields)
   .handler(async ({ data }) =>
-    finishCredentials(await loginWithPassword(data))
+    finishCredentials(
+      await loginWithPassword(data, { clientKey: clientKeyFromRequest() })
+    )
   );
 
 export const signUpFn = createServerFn({ method: "POST" })
   .validator(formFields)
-  .handler(async ({ data }) => finishCredentials(await signUpWithCode(data)));
+  .handler(async ({ data }) =>
+    finishCredentials(
+      await signUpWithCode(data, { clientKey: clientKeyFromRequest() })
+    )
+  );
 
 export const signOutFn = createServerFn({ method: "POST" }).handler(
   async () => {

@@ -6,7 +6,7 @@ import {
   editedEntryFor,
   entryTargetKey,
 } from "../knowledge/apply-to-snapshot.js";
-import { generatePlural } from "../knowledge/plural.js";
+import { generatePlural, splitPluralPhrase } from "../knowledge/plural.js";
 import type { DecisionPayload } from "../knowledge/schemas.js";
 import {
   diffResolution,
@@ -115,7 +115,7 @@ describe("applyDecisionToSnapshot", () => {
     });
   });
 
-  it("adds a generated plural, and an exclusive mapping removes the phrase's other meanings", () => {
+  it("maps a phrase without inventing a plural, and exclusive mapping removes other meanings", () => {
     const before = snapshotWith(withPeppers);
     expect(resolve(before, "1 pepper").mention?.status).toBe("NEEDS_REVIEW");
 
@@ -137,18 +137,21 @@ describe("applyDecisionToSnapshot", () => {
       )
     ).toEqual([]);
 
-    const plural = apply(before, {
+    const mapped = apply(before, {
       type: "MAP_TO_CONCEPT",
       phrase: "scallion",
       conceptId: conceptId("chicken"),
       kind: "ALIAS",
     });
-    expect(plural.entries.map((entry) => entry.text)).toEqual(
-      expect.arrayContaining(["scallion", "scallions"])
+    expect(
+      mapped.entries.filter((entry) => entry.text === "scallion")
+    ).toHaveLength(1);
+    expect(mapped.entries.some((entry) => entry.text === "scallions")).toBe(
+      false
     );
   });
 
-  it("creates a verified concept with its entries, relationships, and characterizing attributes", () => {
+  it("creates a proposed concept with its entries, relationships, and characterizing attributes", () => {
     const after = apply(snapshotWith(), {
       type: "CREATE_CONCEPT",
       canonicalName: "calamansi juice",
@@ -168,13 +171,13 @@ describe("applyDecisionToSnapshot", () => {
     expect(created).toEqual({
       id: fixtureId("new:1"),
       canonicalName: "calamansi juice",
-      status: "VERIFIED",
+      status: "PROPOSED",
     });
     expect(
       after.entries
         .filter((entry) => entry.conceptId === created?.id)
-        .map((entry) => [entry.text, entry.kind])
-    ).toEqual([["calamansi juice", "CANONICAL"]]);
+        .map((entry) => [entry.text, entry.kind, entry.status])
+    ).toEqual([["calamansi juice", "CANONICAL", "ACTIVE"]]);
     expect(after.relationships).toContainEqual({
       sourceId: created?.id,
       targetId: conceptId("tomato"),
@@ -184,6 +187,7 @@ describe("applyDecisionToSnapshot", () => {
       conceptId: created?.id,
       attributeValueId: attributeId("form:whole"),
     });
+    // FOOD names are ACTIVE at create time so conservative parse resolves immediately.
     expect(
       resolve(after, "3 tablespoons calamansi juice").mention?.status
     ).toBe("AUTO_RESOLVED");
@@ -194,13 +198,144 @@ describe("applyDecisionToSnapshot", () => {
       phrase: "green onion",
       relationships: [],
     });
+    const scallion = named.concepts.find(
+      (concept) => concept.canonicalName === "scallion"
+    );
     expect(
-      named.entries.slice(-3).map((entry) => [entry.text, entry.kind])
+      named.entries
+        .filter((entry) => entry.conceptId === scallion?.id)
+        .map((entry) => [entry.text, entry.kind, entry.status])
     ).toEqual([
-      ["scallion", "CANONICAL"],
-      ["green onion", "ALIAS"],
-      ["scallions", "PLURAL"],
+      ["scallion", "CANONICAL", "ACTIVE"],
+      ["green onion", "ALIAS", "ACTIVE"],
     ]);
+
+    const chopped = apply(snapshotWith(), {
+      type: "CREATE_CONCEPT",
+      canonicalName: "venison chop",
+      phrase: "venison chops",
+      relationships: [],
+      plural: "venison chops",
+    });
+    const chop = chopped.concepts.find(
+      (concept) => concept.canonicalName === "venison chop"
+    );
+    expect(
+      chopped.entries
+        .filter((entry) => entry.conceptId === chop?.id)
+        .map((entry) => [entry.text, entry.kind])
+    ).toEqual([
+      ["venison chop", "CANONICAL"],
+      ["venison chops", "PLURAL"],
+    ]);
+  });
+
+  it("does not invent a plural when plural is omitted or null", () => {
+    const after = apply(snapshotWith(), {
+      type: "CREATE_CONCEPT",
+      canonicalName: "thyme",
+      phrase: "thyme",
+      relationships: [],
+    });
+    const created = after.concepts.find(
+      (concept) => concept.canonicalName === "thyme"
+    );
+    expect(
+      after.entries
+        .filter((entry) => entry.conceptId === created?.id)
+        .map((entry) => [entry.text, entry.kind])
+    ).toEqual([["thyme", "CANONICAL"]]);
+  });
+
+  it("creates a related parent concept in the same CREATE_CONCEPT decision", () => {
+    const after = apply(snapshotWith(), {
+      type: "CREATE_CONCEPT",
+      canonicalName: "venison backstrap",
+      phrase: "venison backstrap",
+      relationships: [
+        {
+          relationshipType: "PART_OF",
+          createTarget: { canonicalName: "venison" },
+        },
+      ],
+    });
+    const backstrap = after.concepts.find(
+      (concept) => concept.canonicalName === "venison backstrap"
+    );
+    const venison = after.concepts.find(
+      (concept) => concept.canonicalName === "venison"
+    );
+    expect(backstrap).toMatchObject({ status: "PROPOSED" });
+    expect(venison).toMatchObject({ status: "PROPOSED" });
+    expect(after.relationships).toContainEqual({
+      sourceId: backstrap?.id,
+      targetId: venison?.id,
+      type: "PART_OF",
+    });
+    expect(
+      decisionScope(
+        {
+          type: "CREATE_CONCEPT",
+          canonicalName: "venison backstrap",
+          phrase: "venison backstrap",
+          relationships: [
+            {
+              relationshipType: "PART_OF",
+              createTarget: { canonicalName: "venison" },
+            },
+          ],
+        },
+        after
+      ).phrases
+    ).toEqual(
+      expect.arrayContaining([
+        "venison backstrap",
+        "venison",
+      ])
+    );
+  });
+
+  it("rejects CREATE_CONCEPT when the canonical name already exists", () => {
+    expect(() =>
+      apply(snapshotWith(), {
+        type: "CREATE_CONCEPT",
+        canonicalName: "tomato",
+        phrase: "tomato",
+        relationships: [],
+      })
+    ).toThrow(/already exists/);
+  });
+
+  it("links createTarget to an existing concept when the name already exists", () => {
+    const before = snapshotWith();
+    const tomato = before.concepts.find(
+      (concept) => concept.canonicalName === "tomato"
+    );
+    expect(tomato).toBeDefined();
+    const after = apply(before, {
+      type: "CREATE_CONCEPT",
+      canonicalName: "heirloom tomato",
+      phrase: "heirloom tomato",
+      relationships: [
+        {
+          relationshipType: "IS_A",
+          createTarget: { canonicalName: "Tomato" },
+        },
+      ],
+    });
+    const heirloom = after.concepts.find(
+      (concept) => concept.canonicalName === "heirloom tomato"
+    );
+    expect(
+      after.concepts.filter(
+        (concept) => concept.canonicalName.toLowerCase() === "tomato"
+      )
+    ).toHaveLength(1);
+    expect(after.relationships).toContainEqual({
+      sourceId: heirloom?.id,
+      targetId: tomato?.id,
+      type: "IS_A",
+    });
   });
 
   it("makes an attribute apply to a concept (concept plus attribute)", () => {
@@ -228,6 +363,86 @@ describe("applyDecisionToSnapshot", () => {
     expect(resolve(after, "1 lb boneless chicken thighs")).toMatchObject({
       mention: { status: "AUTO_RESOLVED" },
       described: { concept: "chicken-thigh", attributes: ["bone:boneless"] },
+    });
+  });
+
+  it("creates a new attribute value mid-classify via newAttribute", () => {
+    const newId = idGenerator();
+    const classified = apply(
+      snapshotWith(),
+      {
+        type: "CLASSIFY_MODIFIER",
+        token: "smoky",
+        role: "ATTRIBUTE",
+        newAttribute: {
+          definitionId: fixtureId("def:color"),
+          key: "smoky",
+          label: "Smoky",
+        },
+        applicableConceptIds: [conceptId("tomato")],
+      },
+      newId
+    );
+    const smoky = classified.vocabulary.definitions
+      .find((definition) => definition.id === fixtureId("def:color"))
+      ?.values.find((value) => value.key === "smoky");
+    expect(smoky?.label).toBe("Smoky");
+    expect(resolve(classified, "2 smoky tomatoes")).toMatchObject({
+      mention: { status: "AUTO_RESOLVED" },
+      described: { attributes: ["color:smoky"] },
+    });
+  });
+
+  it("creates a new dimension mid-classify via newDefinition", () => {
+    const newId = idGenerator();
+    const classified = apply(
+      snapshotWith(),
+      {
+        type: "CLASSIFY_MODIFIER",
+        token: "jarred",
+        role: "ATTRIBUTE",
+        newAttribute: {
+          newDefinition: { key: "packaging", name: "Packaging" },
+          key: "jarred",
+          label: "Jarred",
+        },
+        applicableConceptIds: [conceptId("tomato")],
+      },
+      newId
+    );
+    const packaging = classified.vocabulary.definitions.find(
+      (definition) => definition.key === "packaging"
+    );
+    expect(packaging?.name).toBe("Packaging");
+    expect(packaging?.values.some((value) => value.key === "jarred")).toBe(
+      true
+    );
+    expect(resolve(classified, "2 jarred tomatoes")).toMatchObject({
+      mention: { status: "AUTO_RESOLVED" },
+      described: { attributes: ["packaging:jarred"] },
+    });
+  });
+
+  it("creates a new preparation mid-classify via newPreparation", () => {
+    const newId = idGenerator();
+    const classified = apply(
+      snapshotWith(),
+      {
+        type: "CLASSIFY_MODIFIER",
+        token: "spatchcocked",
+        role: "PREPARATION",
+        newPreparation: { key: "spatchcock", label: "Spatchcocked" },
+      },
+      newId
+    );
+    expect(
+      classified.vocabulary.preparations.some((row) => row.key === "spatchcock")
+    ).toBe(true);
+    expect(resolve(classified, "1 spatchcocked chicken")).toMatchObject({
+      mention: { status: "AUTO_RESOLVED" },
+      described: {
+        preparations: [{ operation: "spatchcock", position: "PRE_HEAD" }],
+      },
     });
   });
 
@@ -287,10 +502,27 @@ describe("applyDecisionToSnapshot", () => {
       described: { attributes: ["color:purple"] },
     });
 
+    const foodPart = apply(snapshotWith(), {
+      type: "CLASSIFY_MODIFIER",
+      token: "zest",
+      role: "FOOD_PART",
+      valueKey: "zest",
+    });
+    expect(
+      foodPart.entries.find(
+        (entry) => entry.text === "zest" && entry.role === "FOOD_PART"
+      )
+    ).toMatchObject({ role: "FOOD_PART", valueKey: "zest" });
+
     const ignored = apply(snapshotWith(), {
       type: "IGNORE_TOKEN",
       token: "organic",
     });
+    expect(
+      ignored.entries.find(
+        (entry) => entry.text === "organic" && entry.role === "COMMENT"
+      )
+    ).toMatchObject({ role: "COMMENT", valueKey: "comment" });
     expect(resolve(snapshotWith(), "2 cups organic milk").mention?.status).toBe(
       "NEEDS_REVIEW"
     );
@@ -298,6 +530,70 @@ describe("applyDecisionToSnapshot", () => {
       mention: { status: "AUTO_RESOLVED" },
       described: { concept: "milk", modifiers: [] },
     });
+
+    const legacyNoise = snapshotWith((fixture) => ({
+      ...fixture,
+      entries: [
+        ...fixture.entries,
+        {
+          id: fixtureId("entry:organic-noise"),
+          text: "organic",
+          role: "INSTRUCTION",
+          valueKey: "noise",
+        },
+      ],
+    }));
+    expect(resolve(legacyNoise, "2 cups organic milk")).toMatchObject({
+      mention: { status: "AUTO_RESOLVED" },
+      described: { concept: "milk", modifiers: [] },
+    });
+  });
+
+  it("rejects a second ACTIVE exclusive-role meaning for the same matchKey", () => {
+    const before = snapshotWith();
+    expect(() =>
+      apply(before, {
+        type: "CLASSIFY_MODIFIER",
+        token: "finely",
+        role: "DEGREE",
+        valueKey: "rough",
+      })
+    ).toThrow(/already taught as a degree/);
+
+    const withGreenColor = apply(before, {
+      type: "CLASSIFY_MODIFIER",
+      token: "green",
+      role: "ATTRIBUTE",
+      attributeValueId: attributeId("ripeness:unripe"),
+    });
+    expect(
+      withGreenColor.entries.filter((entry) => entry.text === "green")
+    ).toHaveLength(2);
+
+    const retired = apply(before, {
+      type: "RETIRE_ENTRY",
+      entryId:
+        before.entries.find(
+          (entry) => entry.text === "finely" && entry.role === "DEGREE"
+        )?.id ?? "",
+    });
+    expect(retired.entries.some((entry) => entry.text === "finely")).toBe(
+      false
+    );
+    const replaced = apply(retired, {
+      type: "CLASSIFY_MODIFIER",
+      token: "finely",
+      role: "DEGREE",
+      valueKey: "rough",
+    });
+    expect(
+      replaced.entries.find(
+        (entry) =>
+          entry.text === "finely" &&
+          entry.role === "DEGREE" &&
+          entry.status === "ACTIVE"
+      )
+    ).toMatchObject({ valueKey: "rough" });
   });
 
   it("adds a relationship once", () => {
@@ -327,12 +623,14 @@ describe("applyDecisionToSnapshot", () => {
           id: fixtureId("entry:icing"),
           text: "icing sugar",
           role: "FOOD",
+          kind: "CANONICAL",
           concept: "icing-sugar",
         },
         {
           id: fixtureId("entry:icing-powdered"),
           text: "Powdered Sugar",
           role: "FOOD",
+          kind: "ALIAS",
           concept: "icing-sugar",
         },
       ],
@@ -367,8 +665,10 @@ describe("applyDecisionToSnapshot", () => {
     ).toBe(false);
     expect(
       after.entries.find((entry) => entry.id === fixtureId("entry:icing"))
-        ?.conceptId
-    ).toBe(conceptId("powdered-sugar"));
+    ).toMatchObject({
+      conceptId: conceptId("powdered-sugar"),
+      kind: "ALIAS",
+    });
     expect(
       after.entries.some(
         (entry) => entry.id === fixtureId("entry:icing-powdered")
@@ -777,6 +1077,18 @@ describe("generatePlural", () => {
   });
 });
 
+describe("splitPluralPhrase", () => {
+  it.each([
+    ["venison chops", { name: "venison chop", plural: "venison chops" }],
+    ["bay leaves", { name: "bay leaf", plural: "bay leaves" }],
+    ["eggs", { name: "egg", plural: "eggs" }],
+    ["thyme", { name: "thyme", plural: null }],
+    ["venison chop", { name: "venison chop", plural: null }],
+  ])("%s", (phrase, expected) => {
+    expect(splitPluralPhrase(phrase)).toEqual(expected);
+  });
+});
+
 describe("decisionScope", () => {
   const id = (key: string) => conceptId(key);
 
@@ -794,7 +1106,7 @@ describe("decisionScope", () => {
         kind: "ALIAS",
       },
       {
-        phrases: ["scallion", "scallions"],
+        phrases: ["scallion"],
         conceptIds: [id("chicken")],
         mentionIds: [],
       },
@@ -807,7 +1119,7 @@ describe("decisionScope", () => {
         relationships: [],
       },
       {
-        phrases: ["scallion", "green onion", "scallions"],
+        phrases: ["scallion", "green onion"],
         conceptIds: [],
         mentionIds: [],
       },
@@ -893,7 +1205,7 @@ describe("decisionScope", () => {
         teachPhrase: "perejil",
       },
       {
-        phrases: ["perejil", "perejils"],
+        phrases: ["perejil"],
         conceptIds: [],
         mentionIds: [fixtureId("m")],
       },
@@ -962,6 +1274,9 @@ describe("snapshot helpers", () => {
     expect(
       entryTargetKey({ role: "MEASUREMENT_MODIFIER", valueKey: "heaping" })
     ).toBe("measurement_modifier:heaping");
+    expect(entryTargetKey({ role: "COMMENT", valueKey: "comment" })).toBe(
+      "comment:comment"
+    );
     expect(entryTargetKey({ role: "FOOD" })).toBe("food:");
   });
 

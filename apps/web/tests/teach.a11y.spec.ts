@@ -19,12 +19,13 @@ async function firstDiscoveryHref(page: Page): Promise<string> {
   return href;
 }
 
-async function conceptHref(page: Page): Promise<string> {
-  await visit(page, "/concepts?query=chicken%20thigh");
+async function chickenThighHref(page: Page): Promise<string> {
+  await visit(page, "/ingredients");
   const href = await page
+    .getByRole("region", { name: "Ingredients" })
     .getByRole("link", { name: /^chicken thigh/ })
     .getAttribute("href");
-  if (!href) throw new Error("chicken thigh is missing from the concepts list");
+  if (!href) throw new Error("chicken thigh is missing from the ingredients list");
   return href;
 }
 
@@ -34,7 +35,7 @@ test.describe("Teach Peas accessibility", () => {
   });
 
   for (const viewport of VIEWPORTS) {
-    test(`queue, review card, and concept page have no WCAG 2.1 AA violations (${viewport.name})`, async ({
+    test(`queue, review card, and ingredient detail have no WCAG 2.1 AA violations (${viewport.name})`, async ({
       page,
     }) => {
       await page.setViewportSize({
@@ -55,9 +56,9 @@ test.describe("Teach Peas accessibility", () => {
       await expect(page.getByTestId("impact-summary")).toBeVisible();
       await expectNoAccessibilityViolations(page);
 
-      await visit(page, await conceptHref(page));
+      await visit(page, await chickenThighHref(page));
       await expect(
-        page.getByRole("heading", { name: "chicken thigh", level: 1 })
+        page.getByRole("region", { name: "Selected ingredient" })
       ).toBeVisible();
       await expectNoAccessibilityViolations(page);
     });

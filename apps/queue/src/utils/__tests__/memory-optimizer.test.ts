@@ -372,11 +372,11 @@ describe("MemoryOptimizer", () => {
 
       // Mock high memory usage
       process.memoryUsage = vi.fn(() => ({
-        heapUsed: 150 * 1024 * 1024, // 150MB - exceeds 100MB threshold
-        heapTotal: 200 * 1024 * 1024,
+        heapUsed: 600 * 1024 * 1024, // 600MB - exceeds 500MB threshold
+        heapTotal: 800 * 1024 * 1024,
         external: 10 * 1024 * 1024,
         arrayBuffers: 5 * 1024 * 1024,
-        rss: 300 * 1024 * 1024,
+        rss: 900 * 1024 * 1024,
       })) as unknown as typeof process.memoryUsage;
 
       // Create a new optimizer to trigger the monitoring
@@ -389,8 +389,8 @@ describe("MemoryOptimizer", () => {
       // Check if threshold warning would be logged
       if (stats.heapUsed > (testOptimizer as any).options.memoryThreshold) {
         // This should trigger the warning log
-        expect(stats.heapUsed).toBeGreaterThan(100 * 1024 * 1024);
-        expect(stats.heapUsedPercentage).toBeGreaterThanOrEqual(75); // 150MB / 200MB = 75%
+        expect(stats.heapUsed).toBeGreaterThan(500 * 1024 * 1024);
+        expect(stats.heapUsedPercentage).toBeGreaterThanOrEqual(75); // 600MB / 800MB = 75%
       }
 
       process.memoryUsage = originalMemoryUsage;

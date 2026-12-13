@@ -57,8 +57,11 @@ describe("DashboardPageContent", () => {
       screen.getByText("No ingredient lines parsed yet")
     ).toBeInTheDocument();
     expect(
-      screen.getByText("No lines have been resolved to concepts yet.")
+      screen.getByText("No ingredient lines have been resolved yet.")
     ).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: /approved$/i })
+    ).toHaveAttribute("href", "/ingredients");
     expect(
       screen.getByText("No source websites recorded yet.")
     ).toBeInTheDocument();

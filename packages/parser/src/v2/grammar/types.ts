@@ -43,11 +43,18 @@ export type GrammarItem = GrammarSpan &
     | { kind: "PAREN"; quantity: GrammarQuantity | null; items: GrammarItem[] }
   );
 
+export interface GrammarYieldFrom extends GrammarSpan {
+  quantity: GrammarQuantity;
+  items: GrammarItem[];
+}
+
 export interface GrammarSegment extends GrammarSpan {
   quantity: GrammarQuantity | null;
   modifiers: GrammarItem[];
   items: GrammarItem[];
   trailing: (GrammarSpan & { items: GrammarItem[] }) | null;
+  /** Present for "Juice of 1 lemon": quantity is the count of the source food. */
+  yieldFrom: GrammarYieldFrom | null;
 }
 
 export interface GrammarResult {

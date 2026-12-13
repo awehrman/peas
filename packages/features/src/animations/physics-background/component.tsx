@@ -1,4 +1,3 @@
-"use client";
 
 import { PhysicsEngine, PhysicsRenderer, peaManager } from "./index.js";
 
@@ -106,6 +105,7 @@ export function PhysicsBackground({
       {/* Physics canvas background */}
       <canvas
         ref={canvasRef}
+        aria-hidden="true"
         className={`absolute inset-0 w-full h-full ${className}`}
         style={{ zIndex: 0, display: "block" }}
       />

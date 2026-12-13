@@ -1,4 +1,3 @@
-"use client";
 
 import { type ReactNode, useState } from "react";
 
@@ -109,7 +108,7 @@ export function RecipesListPageContent({
         {data.concept ? (
           <span className="inline-flex items-center gap-1 rounded-full bg-greyscale-100 py-0.5 pr-1 pl-2 text-sm text-greyscale-800">
             <AppLink
-              href={`/concepts/${data.concept.id}`}
+              href={`/ingredients?id=${encodeURIComponent(data.concept.id)}`}
               className="hover:underline"
             >
               {data.concept.canonicalName}

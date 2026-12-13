@@ -124,7 +124,7 @@ describe.skipIf(!hasTestDatabase)("structure review (integration)", () => {
       fixture<{ entries: ModifierSeedEntry[] }>("modifiers.seed.json").entries
     );
     await seedStarterFoods(
-      fixture<StarterFoodsSeed>("starter-foods.seed.json")
+      fixture<StarterFoodsSeed>("starter-foods.test.json")
     );
     userId = await createUser("structure-reviewer");
   });

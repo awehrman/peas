@@ -85,7 +85,17 @@ describe("useWebSocketActivityIntegration", () => {
         metadata: { r2ThumbnailUrl: "https://cdn.example.com/stew-thumb.jpg" },
       })
     );
-    handle(event({ status: "COMPLETED", context: "note_completion" }));
+    handle(
+      event({
+        status: "COMPLETED",
+        context: "note_completion",
+        metadata: {
+          parsedUnknownCount: 3,
+          ingredientLineCount: 14,
+          instructionLineCount: 6,
+        },
+      })
+    );
 
     const details = dispatch.mock.calls
       .map(([action]) => action)
@@ -94,7 +104,12 @@ describe("useWebSocketActivityIntegration", () => {
     expect(details).toEqual([
       { source: "https://www.seriouseats.com/stew" },
       { thumbnailUrl: "https://cdn.example.com/stew-thumb.jpg" },
-      { isComplete: true },
+      {
+        isComplete: true,
+        parsedUnknownCount: 3,
+        ingredientLineCount: 14,
+        instructionLineCount: 6,
+      },
     ]);
   });
 

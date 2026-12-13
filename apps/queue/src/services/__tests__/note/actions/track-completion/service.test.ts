@@ -22,6 +22,11 @@ vi.mock("@peas/database", () => ({
   markNoteCompleted: vi.fn().mockResolvedValue({ updated: true }),
   updateNote: vi.fn(),
   updateParsingErrorCount: vi.fn(),
+  getNoteUnknownLineStats: vi.fn().mockResolvedValue({
+    parsedUnknownCount: 0,
+    ingredientLineCount: 0,
+    instructionLineCount: 0,
+  }),
 }));
 
 describe("Track Completion Service", () => {
@@ -350,6 +355,11 @@ describe("Track Completion Service", () => {
           status: "COMPLETED",
           message: "Note processing completed successfully",
           context: "note_completion",
+          metadata: expect.objectContaining({
+            parsedUnknownCount: 0,
+            ingredientLineCount: 0,
+            instructionLineCount: 0,
+          }),
         })
       );
     });

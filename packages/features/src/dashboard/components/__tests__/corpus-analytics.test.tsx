@@ -55,30 +55,31 @@ function renderSection(data: CorpusAnalytics = analytics) {
 }
 
 describe("CorpusAnalyticsSection", () => {
-  it("shows totals, expanded rankings with the direct count, rare foods, and distributions", () => {
+  it("shows totals, expanded rankings with the direct count, rare ingredients, and distributions", () => {
     renderSection();
     expect(
-      screen.getByRole("heading", { level: 2, name: "Foods in the collection" })
+      screen.getByRole("heading", { level: 2, name: "Ingredient usage" })
     ).toBeInTheDocument();
     expect(screen.getByText("812")).toBeInTheDocument();
-    expect(screen.getByText("Approved foods not yet seen")).toBeInTheDocument();
+    expect(screen.getByText("Approved, unused")).toBeInTheDocument();
+    expect(screen.getByText("Ingredients mentioned")).toBeInTheDocument();
     const ranked = screen.getByRole("list", {
-      name: "Most-used foods with kinds and parts",
+      name: "Most-used ingredients including kinds and parts",
     });
     expect(
       within(ranked).getByRole("link", { name: "chicken (3 directly)" })
-    ).toHaveAttribute("href", "/concepts/c1");
+    ).toHaveAttribute("href", "/ingredients?id=c1");
     expect(ranked).toHaveTextContent("15 mentions");
-    const rare = screen.getByRole("list", { name: "Rare foods" });
+    const rare = screen.getByRole("list", { name: "Rare ingredients" });
     expect(
       within(rare).getByRole("link", { name: "calamansi" })
-    ).toBeInTheDocument();
+    ).toHaveAttribute("href", "/ingredients?id=c2");
     expect(rare).toHaveTextContent("1 note");
     expect(
       screen.getByRole("list", { name: "Preparations" })
-    ).toHaveTextContent("Chop (21 foods)64 mentions");
+    ).toHaveTextContent("Chop (21 ingredients)64 mentions");
     expect(
-      screen.getByRole("list", { name: "Descriptions" })
+      screen.getByRole("list", { name: "Properties" })
     ).toHaveTextContent("Bone: Boneless12 mentions");
   });
 
@@ -98,10 +99,10 @@ describe("CorpusAnalyticsSection", () => {
       attributes: [],
     });
     expect(screen.getByText("No settled mentions yet.")).toBeInTheDocument();
-    expect(screen.getByText("No rare foods yet.")).toBeInTheDocument();
+    expect(screen.getByText("No rare ingredients yet.")).toBeInTheDocument();
     expect(
       screen.getByText("No preparations recorded yet.")
     ).toBeInTheDocument();
-    expect(screen.getByText("No attributes recorded yet.")).toBeInTheDocument();
+    expect(screen.getByText("No properties recorded yet.")).toBeInTheDocument();
   });
 });

@@ -1,4 +1,3 @@
-"use client";
 
 import { Toggle as ShadcnToggle } from "../ui/toggle";
 

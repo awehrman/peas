@@ -81,7 +81,7 @@ describe.skipIf(!hasTestDatabase)(
           .entries
       );
       await seedStarterFoods(
-        lexiconFixture<StarterFoodsSeed>("starter-foods.seed.json")
+        lexiconFixture<StarterFoodsSeed>("starter-foods.test.json")
       );
       cook = await createUser({ username: "cook" });
       await createNote("Braised thighs", ["1 lb boneless chicken thighs"]);

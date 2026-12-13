@@ -35,13 +35,18 @@ import { Route as AuthedTeachIndexRouteImport } from './routes/_authed/teach/ind
 import { Route as AuthedTeachDiscoveryIdRouteImport } from './routes/_authed/teach/$discoveryId'
 import { Route as AuthedTeachGlossaryRouteImport } from './routes/_authed/teach/glossary'
 import { Route as AuthedTeachHealthRouteImport } from './routes/_authed/teach/health'
+import { Route as AuthedTeachParsingRouteImport } from './routes/_authed/teach/parsing'
 import { Route as AuthedTeachPlaygroundRouteImport } from './routes/_authed/teach/playground'
 import { Route as AuthedTeachStructureRouteImport } from './routes/_authed/teach/structure'
+import { Route as AuthedTeachUnitsRouteImport } from './routes/_authed/teach/units'
 import { Route as AuthedConceptsIdGraphRouteImport } from './routes/_authed/concepts/$id_.graph'
 import { Route as AuthedConceptsIdUsageRouteImport } from './routes/_authed/concepts/$id_.usage'
 import { Route as AuthedImportBooksIndexRouteImport } from './routes/_authed/import/books/index'
 import { Route as AuthedImportBooksLookupIdRouteImport } from './routes/_authed/import/books/$lookupId'
 import { Route as AuthedImportDuplicatesIdRouteImport } from './routes/_authed/import/duplicates/$id'
+import { Route as AuthedTeachLexiconIndexRouteImport } from './routes/_authed/teach/lexicon/index'
+import { Route as AuthedTeachLexiconEntryIdRouteImport } from './routes/_authed/teach/lexicon/$entryId'
+import { Route as AuthedTeachLexiconUnknownRouteImport } from './routes/_authed/teach/lexicon/unknown'
 
 const AuthedRoute = AuthedRouteImport.update({
   id: '/_authed',
@@ -172,6 +177,11 @@ const AuthedTeachHealthRoute = AuthedTeachHealthRouteImport.update({
   path: '/health',
   getParentRoute: () => AuthedTeachRouteRoute,
 } as any)
+const AuthedTeachParsingRoute = AuthedTeachParsingRouteImport.update({
+  id: '/parsing',
+  path: '/parsing',
+  getParentRoute: () => AuthedTeachRouteRoute,
+} as any)
 const AuthedTeachPlaygroundRoute = AuthedTeachPlaygroundRouteImport.update({
   id: '/playground',
   path: '/playground',
@@ -180,6 +190,11 @@ const AuthedTeachPlaygroundRoute = AuthedTeachPlaygroundRouteImport.update({
 const AuthedTeachStructureRoute = AuthedTeachStructureRouteImport.update({
   id: '/structure',
   path: '/structure',
+  getParentRoute: () => AuthedTeachRouteRoute,
+} as any)
+const AuthedTeachUnitsRoute = AuthedTeachUnitsRouteImport.update({
+  id: '/units',
+  path: '/units',
   getParentRoute: () => AuthedTeachRouteRoute,
 } as any)
 const AuthedConceptsIdGraphRoute = AuthedConceptsIdGraphRouteImport.update({
@@ -209,6 +224,23 @@ const AuthedImportDuplicatesIdRoute =
     path: '/import/duplicates/$id',
     getParentRoute: () => AuthedRoute,
   } as any)
+const AuthedTeachLexiconIndexRoute = AuthedTeachLexiconIndexRouteImport.update({
+  id: '/lexicon/',
+  path: '/lexicon/',
+  getParentRoute: () => AuthedTeachRouteRoute,
+} as any)
+const AuthedTeachLexiconEntryIdRoute =
+  AuthedTeachLexiconEntryIdRouteImport.update({
+    id: '/lexicon/$entryId',
+    path: '/lexicon/$entryId',
+    getParentRoute: () => AuthedTeachRouteRoute,
+  } as any)
+const AuthedTeachLexiconUnknownRoute =
+  AuthedTeachLexiconUnknownRouteImport.update({
+    id: '/lexicon/unknown',
+    path: '/lexicon/unknown',
+    getParentRoute: () => AuthedTeachRouteRoute,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof AuthedIndexRoute
@@ -230,8 +262,10 @@ export interface FileRoutesByFullPath {
   '/teach/$discoveryId': typeof AuthedTeachDiscoveryIdRoute
   '/teach/glossary': typeof AuthedTeachGlossaryRoute
   '/teach/health': typeof AuthedTeachHealthRoute
+  '/teach/parsing': typeof AuthedTeachParsingRoute
   '/teach/playground': typeof AuthedTeachPlaygroundRoute
   '/teach/structure': typeof AuthedTeachStructureRoute
+  '/teach/units': typeof AuthedTeachUnitsRoute
   '/concepts/': typeof AuthedConceptsIndexRoute
   '/import/': typeof AuthedImportIndexRoute
   '/lexicon/': typeof AuthedLexiconIndexRoute
@@ -242,7 +276,10 @@ export interface FileRoutesByFullPath {
   '/concepts/$id/usage': typeof AuthedConceptsIdUsageRoute
   '/import/books/$lookupId': typeof AuthedImportBooksLookupIdRoute
   '/import/duplicates/$id': typeof AuthedImportDuplicatesIdRoute
+  '/teach/lexicon/$entryId': typeof AuthedTeachLexiconEntryIdRoute
+  '/teach/lexicon/unknown': typeof AuthedTeachLexiconUnknownRoute
   '/import/books/': typeof AuthedImportBooksIndexRoute
+  '/teach/lexicon/': typeof AuthedTeachLexiconIndexRoute
 }
 export interface FileRoutesByTo {
   '/login': typeof LoginRoute
@@ -261,8 +298,10 @@ export interface FileRoutesByTo {
   '/teach/$discoveryId': typeof AuthedTeachDiscoveryIdRoute
   '/teach/glossary': typeof AuthedTeachGlossaryRoute
   '/teach/health': typeof AuthedTeachHealthRoute
+  '/teach/parsing': typeof AuthedTeachParsingRoute
   '/teach/playground': typeof AuthedTeachPlaygroundRoute
   '/teach/structure': typeof AuthedTeachStructureRoute
+  '/teach/units': typeof AuthedTeachUnitsRoute
   '/concepts': typeof AuthedConceptsIndexRoute
   '/import': typeof AuthedImportIndexRoute
   '/lexicon': typeof AuthedLexiconIndexRoute
@@ -273,7 +312,10 @@ export interface FileRoutesByTo {
   '/concepts/$id/usage': typeof AuthedConceptsIdUsageRoute
   '/import/books/$lookupId': typeof AuthedImportBooksLookupIdRoute
   '/import/duplicates/$id': typeof AuthedImportDuplicatesIdRoute
+  '/teach/lexicon/$entryId': typeof AuthedTeachLexiconEntryIdRoute
+  '/teach/lexicon/unknown': typeof AuthedTeachLexiconUnknownRoute
   '/import/books': typeof AuthedImportBooksIndexRoute
+  '/teach/lexicon': typeof AuthedTeachLexiconIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -297,8 +339,10 @@ export interface FileRoutesById {
   '/_authed/teach/$discoveryId': typeof AuthedTeachDiscoveryIdRoute
   '/_authed/teach/glossary': typeof AuthedTeachGlossaryRoute
   '/_authed/teach/health': typeof AuthedTeachHealthRoute
+  '/_authed/teach/parsing': typeof AuthedTeachParsingRoute
   '/_authed/teach/playground': typeof AuthedTeachPlaygroundRoute
   '/_authed/teach/structure': typeof AuthedTeachStructureRoute
+  '/_authed/teach/units': typeof AuthedTeachUnitsRoute
   '/_authed/concepts/': typeof AuthedConceptsIndexRoute
   '/_authed/import/': typeof AuthedImportIndexRoute
   '/_authed/lexicon/': typeof AuthedLexiconIndexRoute
@@ -309,7 +353,10 @@ export interface FileRoutesById {
   '/_authed/concepts/$id_/usage': typeof AuthedConceptsIdUsageRoute
   '/_authed/import/books/$lookupId': typeof AuthedImportBooksLookupIdRoute
   '/_authed/import/duplicates/$id': typeof AuthedImportDuplicatesIdRoute
+  '/_authed/teach/lexicon/$entryId': typeof AuthedTeachLexiconEntryIdRoute
+  '/_authed/teach/lexicon/unknown': typeof AuthedTeachLexiconUnknownRoute
   '/_authed/import/books/': typeof AuthedImportBooksIndexRoute
+  '/_authed/teach/lexicon/': typeof AuthedTeachLexiconIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -333,8 +380,10 @@ export interface FileRouteTypes {
     | '/teach/$discoveryId'
     | '/teach/glossary'
     | '/teach/health'
+    | '/teach/parsing'
     | '/teach/playground'
     | '/teach/structure'
+    | '/teach/units'
     | '/concepts/'
     | '/import/'
     | '/lexicon/'
@@ -345,7 +394,10 @@ export interface FileRouteTypes {
     | '/concepts/$id/usage'
     | '/import/books/$lookupId'
     | '/import/duplicates/$id'
+    | '/teach/lexicon/$entryId'
+    | '/teach/lexicon/unknown'
     | '/import/books/'
+    | '/teach/lexicon/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/login'
@@ -364,8 +416,10 @@ export interface FileRouteTypes {
     | '/teach/$discoveryId'
     | '/teach/glossary'
     | '/teach/health'
+    | '/teach/parsing'
     | '/teach/playground'
     | '/teach/structure'
+    | '/teach/units'
     | '/concepts'
     | '/import'
     | '/lexicon'
@@ -376,7 +430,10 @@ export interface FileRouteTypes {
     | '/concepts/$id/usage'
     | '/import/books/$lookupId'
     | '/import/duplicates/$id'
+    | '/teach/lexicon/$entryId'
+    | '/teach/lexicon/unknown'
     | '/import/books'
+    | '/teach/lexicon'
   id:
     | '__root__'
     | '/_authed'
@@ -399,8 +456,10 @@ export interface FileRouteTypes {
     | '/_authed/teach/$discoveryId'
     | '/_authed/teach/glossary'
     | '/_authed/teach/health'
+    | '/_authed/teach/parsing'
     | '/_authed/teach/playground'
     | '/_authed/teach/structure'
+    | '/_authed/teach/units'
     | '/_authed/concepts/'
     | '/_authed/import/'
     | '/_authed/lexicon/'
@@ -411,7 +470,10 @@ export interface FileRouteTypes {
     | '/_authed/concepts/$id_/usage'
     | '/_authed/import/books/$lookupId'
     | '/_authed/import/duplicates/$id'
+    | '/_authed/teach/lexicon/$entryId'
+    | '/_authed/teach/lexicon/unknown'
     | '/_authed/import/books/'
+    | '/_authed/teach/lexicon/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -606,6 +668,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthedTeachHealthRouteImport
       parentRoute: typeof AuthedTeachRouteRoute
     }
+    '/_authed/teach/parsing': {
+      id: '/_authed/teach/parsing'
+      path: '/parsing'
+      fullPath: '/teach/parsing'
+      preLoaderRoute: typeof AuthedTeachParsingRouteImport
+      parentRoute: typeof AuthedTeachRouteRoute
+    }
     '/_authed/teach/playground': {
       id: '/_authed/teach/playground'
       path: '/playground'
@@ -618,6 +687,13 @@ declare module '@tanstack/react-router' {
       path: '/structure'
       fullPath: '/teach/structure'
       preLoaderRoute: typeof AuthedTeachStructureRouteImport
+      parentRoute: typeof AuthedTeachRouteRoute
+    }
+    '/_authed/teach/units': {
+      id: '/_authed/teach/units'
+      path: '/units'
+      fullPath: '/teach/units'
+      preLoaderRoute: typeof AuthedTeachUnitsRouteImport
       parentRoute: typeof AuthedTeachRouteRoute
     }
     '/_authed/concepts/$id_/graph': {
@@ -654,6 +730,27 @@ declare module '@tanstack/react-router' {
       fullPath: '/import/duplicates/$id'
       preLoaderRoute: typeof AuthedImportDuplicatesIdRouteImport
       parentRoute: typeof AuthedRoute
+    }
+    '/_authed/teach/lexicon/': {
+      id: '/_authed/teach/lexicon/'
+      path: '/lexicon'
+      fullPath: '/teach/lexicon/'
+      preLoaderRoute: typeof AuthedTeachLexiconIndexRouteImport
+      parentRoute: typeof AuthedTeachRouteRoute
+    }
+    '/_authed/teach/lexicon/$entryId': {
+      id: '/_authed/teach/lexicon/$entryId'
+      path: '/lexicon/$entryId'
+      fullPath: '/teach/lexicon/$entryId'
+      preLoaderRoute: typeof AuthedTeachLexiconEntryIdRouteImport
+      parentRoute: typeof AuthedTeachRouteRoute
+    }
+    '/_authed/teach/lexicon/unknown': {
+      id: '/_authed/teach/lexicon/unknown'
+      path: '/lexicon/unknown'
+      fullPath: '/teach/lexicon/unknown'
+      preLoaderRoute: typeof AuthedTeachLexiconUnknownRouteImport
+      parentRoute: typeof AuthedTeachRouteRoute
     }
   }
 }
@@ -694,18 +791,28 @@ interface AuthedTeachRouteRouteChildren {
   AuthedTeachDiscoveryIdRoute: typeof AuthedTeachDiscoveryIdRoute
   AuthedTeachGlossaryRoute: typeof AuthedTeachGlossaryRoute
   AuthedTeachHealthRoute: typeof AuthedTeachHealthRoute
+  AuthedTeachParsingRoute: typeof AuthedTeachParsingRoute
   AuthedTeachPlaygroundRoute: typeof AuthedTeachPlaygroundRoute
   AuthedTeachStructureRoute: typeof AuthedTeachStructureRoute
+  AuthedTeachUnitsRoute: typeof AuthedTeachUnitsRoute
   AuthedTeachIndexRoute: typeof AuthedTeachIndexRoute
+  AuthedTeachLexiconEntryIdRoute: typeof AuthedTeachLexiconEntryIdRoute
+  AuthedTeachLexiconUnknownRoute: typeof AuthedTeachLexiconUnknownRoute
+  AuthedTeachLexiconIndexRoute: typeof AuthedTeachLexiconIndexRoute
 }
 
 const AuthedTeachRouteRouteChildren: AuthedTeachRouteRouteChildren = {
   AuthedTeachDiscoveryIdRoute: AuthedTeachDiscoveryIdRoute,
   AuthedTeachGlossaryRoute: AuthedTeachGlossaryRoute,
   AuthedTeachHealthRoute: AuthedTeachHealthRoute,
+  AuthedTeachParsingRoute: AuthedTeachParsingRoute,
   AuthedTeachPlaygroundRoute: AuthedTeachPlaygroundRoute,
   AuthedTeachStructureRoute: AuthedTeachStructureRoute,
+  AuthedTeachUnitsRoute: AuthedTeachUnitsRoute,
   AuthedTeachIndexRoute: AuthedTeachIndexRoute,
+  AuthedTeachLexiconEntryIdRoute: AuthedTeachLexiconEntryIdRoute,
+  AuthedTeachLexiconUnknownRoute: AuthedTeachLexiconUnknownRoute,
+  AuthedTeachLexiconIndexRoute: AuthedTeachLexiconIndexRoute,
 }
 
 const AuthedTeachRouteRouteWithChildren =

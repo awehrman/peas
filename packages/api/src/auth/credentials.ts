@@ -4,8 +4,25 @@ import { z } from "zod";
 import { generateRandomToken } from "./crypto";
 import { hashPassword, verifyPasswordHash } from "./password";
 import { createPeaAvatarUrl } from "./pea-avatar";
+import { consumeRateLimit } from "./rate-limit";
 import { createSession } from "./session";
 import { getSignUpCodes, validateSignUpCode } from "./sign-up-codes";
+import { incrementSignUpCodeUsage } from "./sign-up-usage";
+
+/** Argon2id hash used when no user exists so missing vs wrong password take similar time. */
+let dummyPasswordHashPromise: Promise<string> | null = null;
+
+function getDummyPasswordHash(): Promise<string> {
+  if (!dummyPasswordHashPromise)
+    dummyPasswordHashPromise = hashPassword(
+      "peas-timing-oracle-dummy-password"
+    );
+  return dummyPasswordHashPromise;
+}
+
+const LOGIN_RATE_LIMIT = { limit: 10, windowMs: 60_000 } as const;
+const SIGN_UP_RATE_LIMIT = { limit: 5, windowMs: 60_000 } as const;
+const TOO_MANY_ATTEMPTS = "Too many attempts. Try again in a minute.";
 
 /**
  * Serializable outcome of a credential form. Successful results carry the raw
@@ -52,24 +69,35 @@ export type SignUpInput = z.input<typeof signUpSchema>;
 const INCORRECT_CREDENTIALS = "Incorrect email or password";
 
 export async function loginWithPassword(
-  input: unknown
+  input: unknown,
+  { clientKey }: { clientKey?: string } = {}
 ): Promise<CredentialResult> {
   const parsed = loginSchema.safeParse(input);
   if (!parsed.success) return fromZodError(parsed.error);
 
   const { email, password } = parsed.data;
-  const user = await prisma.user.findUnique({ where: { email } });
-  if (!user) return errorResult(INCORRECT_CREDENTIALS);
+  const rateKey = `login:${clientKey ?? "anon"}:${email.toLowerCase()}`;
+  const rate = consumeRateLimit(rateKey, LOGIN_RATE_LIMIT);
+  if (!rate.allowed) return errorResult(TOO_MANY_ATTEMPTS);
 
-  const isValidPassword = await verifyPasswordHash(user.passwordHash, password);
-  if (!isValidPassword) return errorResult(INCORRECT_CREDENTIALS);
+  const user = await prisma.user.findUnique({ where: { email } });
+  const hash = user?.passwordHash ?? (await getDummyPasswordHash());
+  const isValidPassword = await verifyPasswordHash(hash, password);
+  if (!user || !isValidPassword) return errorResult(INCORRECT_CREDENTIALS);
 
   return startSession(user.id);
 }
 
-export async function signUpWithCode(input: unknown): Promise<CredentialResult> {
+export async function signUpWithCode(
+  input: unknown,
+  { clientKey }: { clientKey?: string } = {}
+): Promise<CredentialResult> {
   const parsed = signUpSchema.safeParse(input);
   if (!parsed.success) return fromZodError(parsed.error);
+
+  const rateKey = `signup:${clientKey ?? "anon"}`;
+  const rate = consumeRateLimit(rateKey, SIGN_UP_RATE_LIMIT);
+  if (!rate.allowed) return errorResult(TOO_MANY_ATTEMPTS);
 
   const { code, username, email, password } = parsed.data;
   const { isValid, error } = validateSignUpCode(code, getSignUpCodes());
@@ -85,6 +113,7 @@ export async function signUpWithCode(input: unknown): Promise<CredentialResult> 
       },
     });
 
+    if (code) incrementSignUpCodeUsage(code);
     return startSession(user.id);
   } catch (caught) {
     if (

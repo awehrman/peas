@@ -23,13 +23,22 @@ describe("GlossaryPageContent", () => {
     expect(
       within(steps)
         .getAllByText("chicken thighs")
-        .some((element) => element.textContent === "chicken thighs (food)")
+        .some(
+          (element) => element.textContent === "chicken thighs (ingredient)"
+        )
     ).toBe(true);
     expect(within(steps).getByText("1 1/2 lb")).toBeInTheDocument();
 
     const sections: Record<string, string[]> = {
       "Reading a line": ["Line", "Grammar", "Quantity", "Mention"],
-      Knowledge: ["Concept", "Lexicon entry", "Role", "Relationship"],
+      Knowledge: [
+        "Ingredient",
+        "Lexicon entry",
+        "Role",
+        "Relationship",
+        "Line kind",
+        "Attribute",
+      ],
       Reviewing: ["Decision", "Revision", "Impact preview"],
     };
     for (const [section, terms] of Object.entries(sections)) {
@@ -40,9 +49,19 @@ describe("GlossaryPageContent", () => {
         ).toBeInTheDocument();
     }
     expect(document.getElementById("concept")).not.toBeNull();
+    expect(
+      screen.getByRole("heading", { name: "Ingredient or attribute?" })
+    ).toBeInTheDocument();
+    expect(screen.getByText(/form:leaves/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/thyme leaves → part of thyme/)
+    ).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "playground" })).toHaveAttribute(
       "href",
       "/teach/playground"
     );
+    expect(
+      screen.getAllByRole("link", { name: "How parsing works" })[0]
+    ).toHaveAttribute("href", "/teach/parsing");
   });
 });

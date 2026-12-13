@@ -80,6 +80,10 @@ export interface ImportCard {
   source?: string;
   /** Set by the queue's final note_completion event */
   isComplete: boolean;
+  /** Active ingredient lines with leftover unknown text; set on note_completion. */
+  parsedUnknownCount?: number;
+  ingredientLineCount?: number;
+  instructionLineCount?: number;
   status: {
     uploaded: StepStatus;
     cleanedNote: StepStatus;
@@ -95,7 +99,16 @@ export interface ImportCard {
 }
 
 export type ImportCardDetails = Partial<
-  Pick<ImportCard, "title" | "thumbnailUrl" | "source" | "isComplete">
+  Pick<
+    ImportCard,
+    | "title"
+    | "thumbnailUrl"
+    | "source"
+    | "isComplete"
+    | "parsedUnknownCount"
+    | "ingredientLineCount"
+    | "instructionLineCount"
+  >
 >;
 
 export interface ActivityState {

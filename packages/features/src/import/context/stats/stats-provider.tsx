@@ -1,4 +1,3 @@
-"use client";
 
 import { defaultStatsState, statsReducer } from "./stats-reducer";
 

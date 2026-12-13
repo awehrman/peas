@@ -1,4 +1,3 @@
-"use client";
 
 import { defaultUploadState, uploadReducer } from "./upload-reducer";
 

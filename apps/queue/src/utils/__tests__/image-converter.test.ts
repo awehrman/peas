@@ -12,6 +12,7 @@ import {
 // Mock sharp to avoid actual image processing in tests
 vi.mock("sharp", () => {
   const mockSharp = vi.fn(() => ({
+    rotate: vi.fn().mockReturnThis(),
     png: vi.fn().mockReturnThis(),
     jpeg: vi.fn().mockReturnThis(),
     toFile: vi.fn().mockResolvedValue(undefined),
@@ -23,6 +24,7 @@ vi.mock("sharp", () => {
 vi.mock("fs", () => ({
   promises: {
     stat: vi.fn(),
+    readFile: vi.fn(),
   },
 }));
 
@@ -34,6 +36,9 @@ describe("Image Converter", () => {
 
     // Set up default mock implementations
     vi.mocked(fs.stat).mockResolvedValue({ size: 1024 } as Stats);
+    vi.mocked(fs.readFile).mockResolvedValue(
+      Buffer.from([0xff, 0xd8, 0xff, 0xe0])
+    );
 
     mockLogger = {
       log: vi.fn(),

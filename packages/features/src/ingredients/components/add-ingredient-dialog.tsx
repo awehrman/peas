@@ -1,4 +1,3 @@
-"use client";
 
 import { type FormEvent, type ReactNode, useState } from "react";
 
@@ -60,8 +59,8 @@ export function AddIngredientDialog({
     if (hasErrors) return;
 
     const result = await create.run({
-      name: name.trim(),
-      plural: plural.trim() || null,
+      name: name.trim().toLowerCase(),
+      plural: plural.trim().toLowerCase() || null,
     });
     if (result.success && result.data) {
       handleOpenChange(false);
@@ -86,8 +85,8 @@ export function AddIngredientDialog({
           <DialogHeader>
             <DialogTitle>Add ingredient</DialogTitle>
             <DialogDescription>
-              New ingredients start out unreviewed so they show up in the review
-              queue.
+              Adds an unreviewed ingredient under Needs review. Approve it on its card
+              when the names and relationships look right.
             </DialogDescription>
           </DialogHeader>
           <div className="flex flex-col gap-2">

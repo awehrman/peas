@@ -124,7 +124,7 @@ describe("ConceptGraphView", () => {
       })
     ).toBeInTheDocument();
     expect(screen.getByText("4 foods, 3 relationships")).toBeInTheDocument();
-    const foods = screen.getByRole("region", { name: "Foods" });
+    const foods = screen.getByRole("region", { name: "Ingredients" });
     expect(
       within(foods).getByRole("link", { name: "chicken" })
     ).toHaveAttribute("href", "/concepts/chicken/graph");
@@ -139,9 +139,9 @@ describe("ConceptGraphView", () => {
     ).toBeInTheDocument();
     expect(
       within(foods).getByRole("link", {
-        name: "Concept page for chicken breast",
+        name: "Ingredient page for chicken breast",
       })
-    ).toHaveAttribute("href", "/concepts/breast");
+    ).toHaveAttribute("href", "/ingredients?id=breast");
     const relationships = screen.getByRole("region", { name: "Relationships" });
     expect(relationships).toHaveTextContent(
       "chicken breast is part of chicken · added by allie in revision 14"

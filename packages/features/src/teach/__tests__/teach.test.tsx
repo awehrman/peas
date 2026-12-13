@@ -16,7 +16,11 @@ import { DiscoveryQueuePageContent } from "../discovery-queue";
 import { DiscoveryReviewPageContent } from "../discovery-review";
 import { HighlightedLine, RoleLegend } from "../highlighted-line";
 import { ImpactPreview } from "../impact-preview";
-import { MentionPanel, type NoteMention } from "../mention-panel";
+import {
+  defaultTeachPhrase,
+  MentionPanel,
+  type NoteMention,
+} from "../mention-panel";
 import { PlaygroundPageContent } from "../playground";
 import type {
   ConceptRef,
@@ -133,6 +137,51 @@ describe("decisionOptionsFor", () => {
     });
   });
 
+  it("keeps typed related-food drafts and blocks create until a related food is set", () => {
+    const options = decisionOptionsFor(
+      discovery({
+        type: "UNKNOWN_FOOD_PHRASE",
+        title: "venison backstrap",
+        payload: {
+          type: "UNKNOWN_FOOD_PHRASE",
+          phrase: "venison backstrap",
+          headToken: "backstrap",
+          suggestedHeadConceptIds: [],
+        },
+        concepts: [],
+      }),
+      vocabulary,
+      search
+    );
+    const create = options[0]!;
+    const baseState = {
+      concept: null,
+      text: "venison backstrap",
+      relatedText: "",
+      relatedDraft: "",
+      choice: "",
+      relationshipType: "PART_OF" as const,
+      conceptIds: [],
+    };
+    expect(create.build(baseState)).toBeNull();
+    expect(
+      create.build({
+        ...baseState,
+        relatedDraft: "venison",
+      })
+    ).toEqual({
+      type: "CREATE_CONCEPT",
+      canonicalName: "venison backstrap",
+      phrase: "venison backstrap",
+      relationships: [
+        {
+          relationshipType: "PART_OF",
+          createTarget: { canonicalName: "venison" },
+        },
+      ],
+    });
+  });
+
   it("orders modifier roles by suggestion and guesses value keys", () => {
     const options = decisionOptionsFor(
       discovery({
@@ -157,7 +206,7 @@ describe("decisionOptionsFor", () => {
       "preparation",
       "attribute",
       "instruction",
-      "ignore",
+      "comment",
       "reject",
     ]);
     expect(initialPayload(options)).toEqual({
@@ -335,6 +384,73 @@ describe("decisionOptionsFor", () => {
       search
     );
     expect(drift.map((option) => option.key)).toEqual(["reject"]);
+
+    const mentionId = "00000000-0000-4000-8000-0000000000m1";
+    const review = decisionOptionsFor(
+      discovery({
+        type: "RESOLUTION_REVIEW",
+        title: "whole milk (serving)",
+        payload: {
+          type: "RESOLUTION_REVIEW",
+          phrase: "whole milk",
+          conceptId: MILK.id,
+          mentionId,
+          reasons: ["head:whole milk(2 tokens)"],
+          unresolved: ["serving"],
+        },
+        concepts: [MILK],
+      }),
+      vocabulary,
+      search
+    );
+    expect(review.map((option) => option.key)).toEqual([
+      "accept",
+      "assign",
+      "ignore-serving",
+      "instruction-serving",
+      "reject",
+    ]);
+    expect(initialPayload(review)).toEqual({
+      type: "CORRECT_MENTION",
+      mentionId,
+      conceptId: MILK.id,
+      attributeValueIds: [],
+    });
+    expect(initialPayload(review, 2)).toEqual({
+      type: "IGNORE_TOKEN",
+      token: "serving",
+    });
+
+    const dangling = decisionOptionsFor(
+      discovery({
+        type: "RESOLUTION_REVIEW",
+        title: "black peppercorns (Freshly)",
+        payload: {
+          type: "RESOLUTION_REVIEW",
+          phrase: "black peppercorns",
+          conceptId: MILK.id,
+          mentionId,
+          reasons: ["dangling_degree:Freshly"],
+          unresolved: ["Freshly"],
+          danglingDegrees: [{ degree: "Freshly", neighbor: "ground" }],
+        },
+        concepts: [MILK],
+      }),
+      vocabulary,
+      search
+    );
+    expect(dangling.map((option) => option.key)).toEqual([
+      "degree-prep-Freshly-ground",
+      "accept",
+      "assign",
+      "reject",
+    ]);
+    expect(initialPayload(dangling)).toEqual({
+      type: "CLASSIFY_MODIFIER",
+      token: "ground",
+      role: "PREPARATION",
+      newPreparation: { key: "ground", label: "ground" },
+    });
   });
 });
 
@@ -362,12 +478,16 @@ describe("HighlightedLine", () => {
         />
       </p>
     );
-    expect(container.textContent).toBe("2 cups organic (unknown) milk (food)");
+    expect(container.textContent).toBe(
+      "2 cups organic (unknown) milk (ingredient)"
+    );
     expect(container.querySelector("mark")?.textContent).toBe(
       "organic (unknown)"
     );
     render(<RoleLegend />);
-    expect(screen.getByLabelText("Highlight legend")).toHaveTextContent("food");
+    const legend = screen.getByLabelText("Highlight legend");
+    expect(legend).toHaveTextContent("ingredient");
+    expect(legend).toHaveTextContent("comment");
   });
 });
 
@@ -440,7 +560,7 @@ describe("ImpactPreview", () => {
       <ImpactPreview preview={preview} isLoading={false} error={null} />
     );
     expect(screen.getByTestId("impact-summary")).toHaveTextContent(
-      "2 mentions would change: 1 newly resolved, 1 with a different concept, 0 with different attributes. Only the first matches were checked."
+      "2 mentions would change: 1 newly resolved, 1 with a different ingredient, 0 with different attributes. Only the first matches were checked."
     );
     expect(
       screen.getByText(/1 verified mention would read differently/)
@@ -488,9 +608,9 @@ describe("DiscoveryQueuePageContent", () => {
       within(filters)
         .getAllByRole("link")
         .map((link) => link.textContent)
-    ).toEqual(["All1", "Food vocabulary1"]);
+    ).toEqual(["All1", "Ingredients1"]);
     expect(
-      within(filters).getByRole("link", { name: /Food vocabulary/ })
+      within(filters).getByRole("link", { name: /Ingredients/ })
     ).toHaveAttribute("aria-current", "page");
     expect(
       screen.getByRole("link", { name: /calamansi juice/ })
@@ -519,26 +639,130 @@ describe("DiscoveryQueuePageContent", () => {
     );
     expect(screen.getByText(/Nothing to review/)).toBeInTheDocument();
   });
+
+  it("selects Ingredients discoveries and quick-adds them as concepts", async () => {
+    const onApplyDecision = vi.fn(async () => ({
+      success: true as const,
+      data: {
+        summary: "Taught",
+        mentionsUpdated: 1,
+        needsBackgroundReinterpret: false,
+        reinterpretCommand: null,
+      },
+    }));
+    const onRefresh = vi.fn(async () => ({ success: true as const }));
+
+    render(
+      withNavigation(
+        <DiscoveryQueuePageContent
+          items={[
+            discovery({
+              id: "d-vinegar",
+              type: "UNKNOWN_FOOD_PHRASE",
+              title: "white wine vinegar",
+              payload: {
+                type: "UNKNOWN_FOOD_PHRASE",
+                phrase: "white wine vinegar",
+                headToken: "vinegar",
+                suggestedHeadConceptIds: [],
+              },
+            }),
+            discovery({
+              id: "d-soy",
+              type: "UNKNOWN_FOOD_PHRASE",
+              title: "soy sauce",
+              payload: {
+                type: "UNKNOWN_FOOD_PHRASE",
+                phrase: "soy sauce",
+                headToken: "sauce",
+                suggestedHeadConceptIds: [],
+              },
+            }),
+            discovery({
+              id: "d-mod",
+              type: "UNKNOWN_MODIFIER",
+              title: "finely",
+              payload: {
+                type: "UNKNOWN_MODIFIER",
+                token: "finely",
+                position: "PRE_HEAD",
+                neighbors: ["chopped"],
+                suggestedRoles: ["DEGREE"],
+              },
+            }),
+          ]}
+          counts={[
+            { type: "UNKNOWN_FOOD_PHRASE", count: 2 },
+            { type: "UNKNOWN_MODIFIER", count: 1 },
+          ]}
+          activeType="UNKNOWN_FOOD_PHRASE"
+          nextCursor={null}
+          onApplyDecision={onApplyDecision}
+          onRefresh={onRefresh}
+        />
+      )
+    );
+
+    expect(
+      screen.queryByRole("checkbox", { name: "Select finely" })
+    ).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Select all" }));
+    expect(
+      screen.getByRole("checkbox", { name: "Select white wine vinegar" })
+    ).toBeChecked();
+    expect(
+      screen.getByRole("checkbox", { name: "Select soy sauce" })
+    ).toBeChecked();
+
+    fireEvent.click(
+      screen.getByRole("checkbox", { name: "Select soy sauce" })
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Quick add (1)" }));
+
+    const dialog = await screen.findByRole("dialog", {
+      name: "Quick add ingredients",
+    });
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Add 1 ingredient" })
+    );
+
+    await waitFor(() =>
+      expect(onApplyDecision).toHaveBeenCalledWith(
+        {
+          type: "CREATE_CONCEPT",
+          canonicalName: "white wine vinegar",
+          phrase: "white wine vinegar",
+          relationships: [],
+          plural: null,
+        },
+        "d-vinegar"
+      )
+    );
+    await waitFor(() => expect(onRefresh).toHaveBeenCalled());
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "Added 1 ingredient"
+    );
+  });
 });
 
-describe("DiscoveryReviewPageContent", () => {
+describe("DiscoveryReviewPageContent UNKNOWN_FOOD_PHRASE", () => {
   const food = discovery({
     type: "UNKNOWN_FOOD_PHRASE",
-    title: "icing sugar",
+    title: "dry mustard",
     mentionCount: 8,
     payload: {
       type: "UNKNOWN_FOOD_PHRASE",
-      phrase: "icing sugar",
-      headToken: "sugar",
+      phrase: "dry mustard",
+      headToken: "mustard",
     },
   });
   const preview: DecisionPreview = {
     revision: 2,
     counts: {
       scanned: 1,
-      affected: 1,
-      newlyResolved: 1,
-      conceptChanged: 1,
+      affected: 0,
+      newlyResolved: 0,
+      conceptChanged: 0,
       attributesChanged: 0,
       becameAmbiguous: 0,
       becameUnresolved: 0,
@@ -558,9 +782,9 @@ describe("DiscoveryReviewPageContent", () => {
         {
           mentionId: "m1",
           noteId: "n1",
-          noteTitle: "Lemon Bars",
-          lineText: "2 tbsp icing sugar",
-          span: { start: 7, end: 18, text: "icing sugar" },
+          noteTitle: "Rub",
+          lineText: "¼ teaspoon dry mustard",
+          span: { start: 11, end: 22, text: "dry mustard" },
         },
       ],
       vocabulary,
@@ -569,7 +793,7 @@ describe("DiscoveryReviewPageContent", () => {
       onApplyDecision: vi.fn(async () => ({
         success: true as const,
         data: {
-          summary: "Taught: icing sugar is powdered sugar",
+          summary: "Taught",
           mentionsUpdated: 1,
           needsBackgroundReinterpret: false,
           reinterpretCommand: null,
@@ -585,41 +809,85 @@ describe("DiscoveryReviewPageContent", () => {
     return { push, props };
   }
 
-  it("focuses the heading, previews the prefilled option, and applies it with Enter", async () => {
-    const { push, props } = renderCard();
+  it("preselects unknown phrase words and has no DecisionOptions radios", () => {
+    renderCard();
     expect(
-      screen.getByRole("heading", { name: "icing sugar", level: 1 })
+      screen.getByRole("heading", { name: "dry mustard", level: 1 })
     ).toHaveFocus();
-    await waitFor(
-      () =>
-        expect(screen.getByTestId("impact-summary")).toHaveTextContent(
-          "1 mention would change"
-        ),
-      { timeout: 2000 }
+    expect(screen.queryByRole("radiogroup")).toBeNull();
+    expect(screen.getByRole("button", { name: "dry" })).toHaveAttribute(
+      "aria-pressed",
+      "true"
     );
-    expect(props.onPreviewDecision).toHaveBeenCalledWith(
-      expect.objectContaining({ type: "CREATE_CONCEPT" })
+    expect(screen.getByRole("button", { name: "mustard" })).toHaveAttribute(
+      "aria-pressed",
+      "true"
     );
+    const remaining = screen.getByTestId("remaining-unknowns");
+    expect(remaining).toHaveTextContent(/dry/);
+    expect(remaining).toHaveTextContent(/mustard/);
+  });
 
-    fireEvent.keyDown(window, { key: "Enter" });
+  it("teaches mustard then dry as an attribute, closing only on the last unknown", async () => {
+    const { push, props } = renderCard();
+    fireEvent.click(screen.getByRole("button", { name: "dry" }));
+    expect(screen.getByRole("button", { name: "dry" })).toHaveAttribute(
+      "aria-pressed",
+      "false"
+    );
+    expect(screen.getByText(/Selected:/)).toHaveTextContent(/mustard/);
+
+    fireEvent.click(screen.getByRole("button", { name: "Ingredient" }));
+    fireEvent.click(screen.getByRole("button", { name: "Quick add" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() =>
-      expect(push).toHaveBeenCalledWith(
-        `/teach/d2?taught=${encodeURIComponent("Taught: icing sugar is powdered sugar; 1 mention updated")}`
+      expect(props.onApplyDecision).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: "CREATE_CONCEPT",
+          canonicalName: "mustard",
+          phrase: "mustard",
+        }),
+        null
       )
     );
-    expect(props.onApplyDecision).toHaveBeenCalledWith(
-      expect.objectContaining({
-        type: "CREATE_CONCEPT",
-        canonicalName: "icing sugar",
-      }),
-      "d1"
+    expect(props.onApplyDecision).not.toHaveBeenCalledWith(
+      expect.objectContaining({ type: "APPROVE_CONCEPT" }),
+      expect.anything()
+    );
+    expect(push).not.toHaveBeenCalled();
+    expect(screen.getByTestId("remaining-unknowns")).toHaveTextContent(/dry/);
+
+    fireEvent.click(screen.getByRole("button", { name: "Modifies ingredient" }));
+    fireEvent.click(screen.getByRole("button", { name: "Attribute" }));
+    // Unknown "dry" defaults to Create new; pick an existing dimension.
+    fireEvent.change(screen.getByLabelText("Dimension"), {
+      target: { value: "def-color" },
+    });
+    fireEvent.change(screen.getByLabelText("Value label"), {
+      target: { value: "Dry" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    await waitFor(() =>
+      expect(props.onApplyDecision).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: "CLASSIFY_MODIFIER",
+          token: "dry",
+          role: "ATTRIBUTE",
+        }),
+        "d1"
+      )
+    );
+    await waitFor(() =>
+      expect(push).toHaveBeenCalledWith(
+        `/teach/d2?taught=${encodeURIComponent("Taught")}`
+      )
     );
   });
 
-  it("supports number, navigation, examples, and defer shortcuts", async () => {
+  it("supports navigation, examples, and defer shortcuts without number keys", async () => {
     const { push, props } = renderCard({ nextId: null });
     fireEvent.keyDown(window, { key: "3" });
-    expect(screen.getByRole("radio", { name: /Reject/ })).toBeChecked();
+    expect(screen.queryByRole("radio")).toBeNull();
     fireEvent.keyDown(window, { key: "k" });
     expect(push).toHaveBeenCalledWith("/teach/d0");
 
@@ -638,62 +906,184 @@ describe("DiscoveryReviewPageContent", () => {
     fireEvent.keyDown(window, { key: "d" });
     await waitFor(() =>
       expect(push).toHaveBeenCalledWith(
-        `/teach?taught=${encodeURIComponent("Deferred “icing sugar”")}`
+        `/teach?taught=${encodeURIComponent("Deferred “dry mustard”")}`
       )
     );
   });
 
-  it("ignores shortcuts while typing, shows preview errors, and reports background reinterpretation", async () => {
-    const { push } = renderCard({
-      onPreviewDecision: vi.fn(async () => {
-        throw new Error("Preview failed");
-      }),
-      onApplyDecision: vi.fn(async () => ({
-        success: true as const,
-        data: {
-          summary: "Taught: x",
-          mentionsUpdated: 0,
-          needsBackgroundReinterpret: true,
-          reinterpretCommand: "yarn reinterpret",
-        },
-      })),
-    });
-    expect(
-      await screen.findByText("Preview failed", {}, { timeout: 2000 })
-    ).toBeInTheDocument();
-    const nameField = screen.getByLabelText("Concept name");
-    fireEvent.keyDown(nameField, { key: "j" });
+  it("flags the line for grammar review without closing the discovery", async () => {
+    const { push, props } = renderCard();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Flag line for grammar review" })
+    );
+    await waitFor(() =>
+      expect(props.onApplyDecision).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: "FLAG_GRAMMAR_REVIEW",
+          phrase: "dry mustard",
+        }),
+        null
+      )
+    );
     expect(push).not.toHaveBeenCalled();
-
-    await act(async () => {
-      fireEvent.submit(nameField.closest("form") as HTMLFormElement);
-    });
-    await waitFor(() =>
-      expect(push).toHaveBeenCalledWith(
-        `/teach/d2?taught=${encodeURIComponent("Taught: x; many mentions are affected, run: yarn reinterpret")}`
-      )
-    );
   });
 
-  it("says the queue is updating mentions when it took the background run", async () => {
-    const { push } = renderCard({
-      onApplyDecision: vi.fn(async () => ({
-        success: true as const,
-        data: {
-          summary: "Taught: x",
-          mentionsUpdated: 0,
-          needsBackgroundReinterpret: true,
-          reinterpretCommand: null,
+  it("teaches zest as a FOOD_PART without aliasing it onto orange zest", async () => {
+    const zest = discovery({
+      type: "UNKNOWN_FOOD_PHRASE",
+      title: "orange zest",
+      payload: {
+        type: "UNKNOWN_FOOD_PHRASE",
+        phrase: "orange zest",
+        headToken: "zest",
+      },
+    });
+    const { push, props } = renderCard({
+      discovery: zest,
+      examples: [
+        {
+          mentionId: "m1",
+          noteId: "n1",
+          noteTitle: "Cocktail",
+          lineText: "Zest and juice of 1 orange",
+          span: { start: 0, end: 4, text: "Zest" },
         },
-      })),
+      ],
     });
-    const nameField = screen.getByLabelText("Concept name");
-    await act(async () => {
-      fireEvent.submit(nameField.closest("form") as HTMLFormElement);
-    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Part / product word" }));
+    expect(screen.getByLabelText("Value key")).toHaveValue("zest");
+    fireEvent.click(
+      screen.getByRole("checkbox", {
+        name: /Also create\/link composed food for this line/,
+      })
+    );
+    expect(screen.getByLabelText("Composed ingredient name")).toHaveValue(
+      "orange zest"
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+
+    await waitFor(() =>
+      expect(props.onApplyDecision).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: "CLASSIFY_MODIFIER",
+          token: "Zest",
+          role: "FOOD_PART",
+          valueKey: "zest",
+        }),
+        null
+      )
+    );
+    await waitFor(() =>
+      expect(props.onApplyDecision).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: "CREATE_CONCEPT",
+          canonicalName: "orange zest",
+          phrase: "orange zest",
+          relationships: [
+            expect.objectContaining({
+              relationshipType: "PART_OF",
+              createTarget: { canonicalName: "orange" },
+            }),
+          ],
+        }),
+        "d1"
+      )
+    );
+    await waitFor(() => expect(push).toHaveBeenCalled());
+  });
+});
+
+describe("DiscoveryReviewPageContent UNKNOWN_MODIFIER", () => {
+  const modifier = discovery({
+    type: "UNKNOWN_MODIFIER",
+    title: "sea",
+    payload: {
+      type: "UNKNOWN_MODIFIER",
+      token: "sea",
+      suggestedRoles: ["ATTRIBUTE"],
+      adjacentHeads: [{ conceptId: MILK.id, name: "salt" }],
+    },
+  });
+  const preview: DecisionPreview = {
+    revision: 2,
+    counts: {
+      scanned: 1,
+      affected: 0,
+      newlyResolved: 0,
+      conceptChanged: 0,
+      attributesChanged: 0,
+      becameAmbiguous: 0,
+      becameUnresolved: 0,
+      verifiedConflicts: 0,
+    },
+    examples: [],
+    truncated: false,
+  };
+
+  it("uses the token teach UI so sea salt can be added as an ingredient", async () => {
+    const push = vi.fn();
+    const onApplyDecision = vi.fn(async () => ({
+      success: true as const,
+      data: {
+        summary: "Taught",
+        mentionsUpdated: 1,
+        needsBackgroundReinterpret: false,
+        reinterpretCommand: null,
+      },
+    }));
+    render(
+      withNavigation(
+        <DiscoveryReviewPageContent
+          discovery={modifier}
+          examples={[
+            {
+              mentionId: "m1",
+              noteId: "n1",
+              noteTitle: "Rub",
+              lineText: "½ teaspoon sea salt",
+              span: { start: 11, end: 14, text: "sea" },
+            },
+          ]}
+          vocabulary={vocabulary}
+          previousId="d0"
+          nextId="d2"
+          onApplyDecision={onApplyDecision}
+          onDefer={vi.fn(async () => ({ success: true as const }))}
+          onPreviewDecision={vi.fn(async () => preview)}
+          onSearchConcepts={search}
+          onLoadExamples={vi.fn(async () => [])}
+        />,
+        push
+      )
+    );
+
+    expect(screen.queryByRole("radiogroup")).toBeNull();
+    expect(screen.getByRole("button", { name: "sea" })).toHaveAttribute(
+      "aria-pressed",
+      "true"
+    );
+
+    // Expand selection to include salt, then quick-add as one ingredient.
+    fireEvent.click(screen.getByRole("button", { name: "salt" }));
+    expect(screen.getByText(/Selected:/)).toHaveTextContent(/sea salt/);
+
+    fireEvent.click(screen.getByRole("button", { name: "Ingredient" }));
+    fireEvent.click(screen.getByRole("button", { name: "Quick add" }));
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    await waitFor(() =>
+      expect(onApplyDecision).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: "CREATE_CONCEPT",
+          canonicalName: "sea salt",
+          phrase: "sea salt",
+        }),
+        "d1"
+      )
+    );
     await waitFor(() =>
       expect(push).toHaveBeenCalledWith(
-        `/teach/d2?taught=${encodeURIComponent("Taught: x; many mentions are affected and are being updated in the background")}`
+        `/teach/d2?taught=${encodeURIComponent("Taught")}`
       )
     );
   });
@@ -794,6 +1184,63 @@ describe("PlaygroundPageContent", () => {
   });
 });
 
+describe("defaultTeachPhrase", () => {
+  const base: NoteMention = {
+    id: "00000000-0000-4000-8000-0000000000c1",
+    segmentIndex: 0,
+    rawText: "½ cup American beautyberry jelly (may substitute currant jelly)",
+    status: "NEEDS_REVIEW",
+    concept: {
+      id: "00000000-0000-4000-8000-0000000000aa",
+      canonicalName: "beautyberry jelly",
+      status: "VERIFIED",
+    },
+    quantity: "1/2 cup",
+    verified: false,
+    summary: view("NEEDS_REVIEW", "beautyberry jelly"),
+    tokens: [
+      {
+        span: { start: 16, end: 32, text: "beautyberry jelly" },
+        kind: "LEXEME",
+        roles: ["FOOD"],
+        zone: "PHRASE",
+      },
+      {
+        span: {
+          start: 34,
+          end: 62,
+          text: "may substitute currant jelly",
+        },
+        kind: "UNKNOWN",
+        roles: [],
+        zone: "TRAILING",
+      },
+    ],
+    candidates: [],
+    unresolved: [
+      {
+        start: 34,
+        end: 62,
+        text: "may substitute currant jelly",
+      },
+    ],
+  };
+
+  it("auto-selects only unresolved/unknown text", () => {
+    expect(defaultTeachPhrase(base)).toBe("may substitute currant jelly");
+  });
+
+  it("does not fall back to the resolved ingredient or full line", () => {
+    expect(
+      defaultTeachPhrase({
+        ...base,
+        unresolved: [],
+        tokens: base.tokens.filter((token) => token.kind !== "UNKNOWN"),
+      })
+    ).toBe("");
+  });
+});
+
 describe("MentionPanel", () => {
   const mention: NoteMention = {
     id: "00000000-0000-4000-8000-0000000000c1",
@@ -809,53 +1256,61 @@ describe("MentionPanel", () => {
     unresolved: [{ start: 6, end: 9, text: "raw" }],
   };
 
-  it("expands to the full reading and corrects the mention, optionally teaching the phrase", async () => {
+  it("opens the word annotator when teaching an unresolved mention", async () => {
     const onCorrectMention = vi.fn(async () => ({
       success: true as const,
       data: {
-        summary: "Corrected to milk",
-        mentionsUpdated: 0,
+        summary: 'Created "raw"',
+        mentionsUpdated: 1,
         needsBackgroundReinterpret: false,
         reinterpretCommand: null,
       },
     }));
     render(
-      <MentionPanel
-        lineText="1 cup raw milk"
-        mentions={[mention]}
-        onCorrectMention={onCorrectMention}
-        onSearchConcepts={search}
-      />
+      <AppNavigationProvider>
+        <MentionPanel
+          lineText="1 cup raw milk"
+          mentions={[mention]}
+          onCorrectMention={onCorrectMention}
+          onSearchConcepts={search}
+          vocabulary={vocabulary}
+        />
+      </AppNavigationProvider>
     );
 
-    fireEvent.click(
-      screen.getByRole("button", { name: /Peas reads this as milk/ })
-    );
-    expect(screen.getByText("Not understood")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Correct" }));
-    fireEvent.change(
-      screen.getByRole("combobox", { name: "Correct concept" }),
-      { target: { value: "milk" } }
-    );
-    fireEvent.mouseDown(
-      await screen.findByRole("option", { name: "milk" }, { timeout: 2000 })
-    );
-    fireEvent.click(screen.getByRole("checkbox", { name: /Also teach/ }));
-    fireEvent.click(screen.getByRole("button", { name: "Save correction" }));
+    fireEvent.click(screen.getByRole("button", { name: /Show details/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Teach this line" }));
+
+    expect(screen.getAllByText("Not understood").length).toBeGreaterThan(0);
+    expect(
+      screen.getByText(/Select the words that belong together/i)
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText((_, element) =>
+        Boolean(
+          element?.tagName === "P" &&
+            element.textContent?.includes("Selected:") &&
+            element.textContent.includes("raw")
+        )
+      )
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Ingredient" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create new" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save label" }));
 
     await waitFor(() =>
       expect(onCorrectMention).toHaveBeenCalledWith(
         {
-          type: "CORRECT_MENTION",
+          type: "CREATE_CONCEPT",
+          canonicalName: "raw",
+          phrase: "raw",
           mentionId: mention.id,
-          conceptId: MILK.id,
-          attributeValueIds: [],
-          teachPhrase: "1 cup raw milk",
+          relationships: [],
         },
         null
       )
     );
-    expect(await screen.findByText("Corrected to milk")).toBeInTheDocument();
   });
 
   it("renders nothing without mentions", () => {

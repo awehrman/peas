@@ -7,7 +7,7 @@ import {
 } from "@peas/features";
 import { Outlet, useRouterState } from "@tanstack/react-router";
 
-/** The admin Knowledge section: tabs for the review queue, concepts, and lexicon, plus progress for background reinterpretation runs. */
+/** The admin Knowledge section: tabs for the review queue, lexicon, and related curator tools, plus progress for background reinterpretation runs. */
 export function KnowledgeLayout() {
   const pathname = useRouterState({
     select: (state) => state.location.pathname,

@@ -15,6 +15,7 @@ import type { IngredientDetail, IngredientOption } from "../../types";
 import {
   type CheckIngredientName,
   IngredientCard,
+  IngredientCardPreview,
   type SaveIngredient,
 } from "../ingredient-card";
 
@@ -76,9 +77,19 @@ const canned: IngredientDetail = {
   categories: ["pantry"],
   tags: ["staple"],
   referenceCount: 2,
+  canDelete: false,
   references: [
-    { id: "r1", reference: "1 can tomatoes", noteId: "n1", noteTitle: "Sauce" },
+    {
+      id: "r1",
+      reference: "1 can tomatoes",
+      noteId: "note1",
+      noteTitle: "Sauce",
+      recipeId: "rec1",
+      recipeTitle: "Sauce",
+    },
   ],
+  definedIn: [],
+  composedRecipe: null,
 };
 
 const tomato: IngredientDetail = {
@@ -100,6 +111,7 @@ const tomato: IngredientDetail = {
   categories: [],
   tags: [],
   referenceCount: 0,
+  canDelete: false,
   references: [],
   variants: [
     { relationshipType: "IS_A", ingredient: CHERRY },
@@ -117,11 +129,13 @@ function renderCard(
       data: { nextId: null },
     })),
     onCheckName,
+    onCreateOption,
     search = [],
   }: {
     isReviewQueue?: boolean;
     onSave?: SaveIngredient;
     onCheckName?: CheckIngredientName;
+    onCreateOption?: (name: string) => Promise<IngredientOption>;
     search?: IngredientOption[];
   } = {}
 ) {
@@ -133,6 +147,7 @@ function renderCard(
         isReviewQueue={isReviewQueue}
         onSave={onSave}
         onCheckName={onCheckName}
+        onCreateOption={onCreateOption}
         onSearch={vi.fn(async () => search)}
       />
     )
@@ -179,6 +194,7 @@ describe("IngredientCard view mode", () => {
       "pantry"
     );
     expect(screen.getByText("Composed ingredient")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Defined in" })).toBeNull();
 
     fireEvent.click(
       screen.getByRole("button", { name: "Edit canned tomatoes" })
@@ -186,6 +202,44 @@ describe("IngredientCard view mode", () => {
     expect(screen.getByLabelText("Name", { exact: true })).toHaveValue(
       "canned tomatoes"
     );
+  });
+
+  it("lists Defined in note and composed recipe links", () => {
+    renderCard(
+      {
+        ...canned,
+        definedIn: [
+          {
+            id: "nc1",
+            noteId: "note2",
+            noteTitle: "Cumberland notes",
+            recipeId: null,
+            recipeTitle: null,
+            blockIndex: 1,
+          },
+        ],
+        composedRecipe: {
+          id: "rec1",
+          title: "Ham",
+          noteId: "note1",
+        },
+      },
+      { isReviewQueue: false }
+    );
+    const section = screen.getByRole("heading", {
+      name: "Defined in",
+      level: 3,
+    }).parentElement;
+    expect(section).toBeTruthy();
+    expect(within(section!).getByRole("link", { name: "Ham" })).toHaveAttribute(
+      "href",
+      "/recipes/rec1"
+    );
+    expect(
+      within(section!).getByRole("link", { name: "Cumberland notes" })
+    ).toHaveAttribute("href", "/notes/note2");
+    expect(section).toHaveTextContent("(recipe)");
+    expect(section).toHaveTextContent("(group 2)");
   });
 
   it("throws away changes on cancel, and returns to the view after saving", async () => {
@@ -219,6 +273,204 @@ describe("IngredientCard view mode", () => {
     expect(screen.getByLabelText("Name", { exact: true })).toHaveValue(
       "canned tomatoes"
     );
+  });
+
+  it("approves the ingredient when saving from the review queue", async () => {
+    const { onSave } = renderCard({ ...canned, isReviewed: false });
+    expect(
+      screen.getByText("Needs review (saving approves it)")
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(onSave).mock.calls[0]![0]).toMatchObject({
+      markReviewed: true,
+    });
+    expect(await screen.findByText("Approved")).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("Saved · Approved");
+  });
+
+  it("offers Remove only when the ingredient has no references or variants", async () => {
+    const onDelete = vi.fn(async () => ({ success: true as const }));
+    const onDeleted = vi.fn();
+    render(
+      withNavigation(
+        <IngredientCard
+          ingredient={{
+            ...tomato,
+            referenceCount: 0,
+            canDelete: true,
+            variants: [],
+            references: [],
+          }}
+          categoryOptions={[]}
+          isReviewQueue={false}
+          onSave={vi.fn(async () => ({
+            success: true,
+            data: { nextId: null },
+          }))}
+          onSearch={vi.fn(async () => [])}
+          onDelete={onDelete}
+          onDeleted={onDeleted}
+        />
+      )
+    );
+    expect(screen.getByRole("button", { name: "Remove" })).toBeInTheDocument();
+
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(onDelete).toHaveBeenCalledWith(tomato.id));
+    expect(onDeleted).toHaveBeenCalled();
+
+    cleanup();
+    render(
+      withNavigation(
+        <IngredientCard
+          ingredient={canned}
+          categoryOptions={[]}
+          isReviewQueue={false}
+          onSave={vi.fn(async () => ({
+            success: true,
+            data: { nextId: null },
+          }))}
+          onSearch={vi.fn(async () => [])}
+          onDelete={onDelete}
+        />
+      )
+    );
+    expect(screen.queryByRole("button", { name: "Remove" })).toBeNull();
+  });
+
+  it("merges the open ingredient into a picked survivor", async () => {
+    const onMerge = vi.fn(async () => ({
+      success: true as const,
+      data: {
+        summary: "Taught: merged unsalted butter into butter",
+        mentionsUpdated: 2,
+        needsBackgroundReinterpret: false,
+        reinterpretCommand: null,
+        decisionId: "d1",
+      },
+    }));
+    const onMerged = vi.fn();
+    const onSearch = vi.fn(async () => [
+      { id: "00000000-0000-4000-8000-000000000099", name: "butter" },
+    ]);
+
+    render(
+      withNavigation(
+        <IngredientCard
+          ingredient={{
+            ...tomato,
+            id: "00000000-0000-4000-8000-000000000098",
+            name: "unsalted butter",
+            plural: null,
+            canDelete: false,
+            variants: [],
+          }}
+          categoryOptions={[]}
+          isReviewQueue={false}
+          onSave={vi.fn(async () => ({
+            success: true,
+            data: { nextId: null },
+          }))}
+          onSearch={onSearch}
+          onMerge={onMerge}
+          onMerged={onMerged}
+        />
+      )
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Merge into…" }));
+    expect(
+      screen.getByRole("heading", {
+        name: "Merge “unsalted butter” into…",
+      })
+    ).toBeInTheDocument();
+
+    const search = screen.getByRole("combobox", {
+      name: "Keep this ingredient",
+    });
+    fireEvent.change(search, { target: { value: "butter" } });
+    await waitFor(() =>
+      expect(screen.getByRole("option", { name: "butter" })).toBeInTheDocument()
+    );
+    fireEvent.mouseDown(screen.getByRole("option", { name: "butter" }));
+    await waitFor(() =>
+      expect(
+        screen.getByRole("list", { name: /selected keep this ingredient/i })
+      ).toHaveTextContent("butter")
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /^Merge$/ }));
+    await waitFor(() => expect(onMerge).toHaveBeenCalledTimes(1));
+    expect(onMerge).toHaveBeenCalledWith(
+      {
+        type: "MERGE_CONCEPTS",
+        survivorId: "00000000-0000-4000-8000-000000000099",
+        mergedId: "00000000-0000-4000-8000-000000000098",
+      },
+      null
+    );
+    expect(onMerged).toHaveBeenCalledWith(
+      "00000000-0000-4000-8000-000000000099"
+    );
+  });
+
+  it("links the preview pencil to the Ingredients page", () => {
+    render(
+      withNavigation(<IngredientCardPreview ingredient={tomato} />)
+    );
+    expect(
+      screen.getByRole("link", { name: "Edit tomato on Ingredients" })
+    ).toHaveAttribute("href", `/ingredients?id=${tomato.id}`);
+    expect(
+      screen.queryByRole("button", { name: "Edit tomato" })
+    ).not.toBeInTheDocument();
+  });
+
+  it("links note references in italics and recipe references normally", () => {
+    render(
+      withNavigation(
+        <IngredientCard
+          ingredient={{
+            ...canned,
+            referenceCount: 2,
+            references: [
+              {
+                id: "r-note",
+                reference: "1 can tomatoes",
+                noteId: "note-open",
+                noteTitle: "Pantry tomatoes",
+                recipeId: null,
+                recipeTitle: null,
+              },
+              {
+                id: "r-recipe",
+                reference: "2 cans tomatoes",
+                noteId: "note-promoted",
+                noteTitle: "Sauce",
+                recipeId: "rec1",
+                recipeTitle: "Sauce",
+              },
+            ],
+          }}
+          categoryOptions={[]}
+          isReviewQueue={false}
+          onSave={vi.fn(async () => ({
+            success: true,
+            data: { nextId: null },
+          }))}
+          onSearch={vi.fn(async () => [])}
+        />
+      )
+    );
+    const noteLink = screen.getByRole("link", { name: "Pantry tomatoes" });
+    expect(noteLink).toHaveAttribute("href", "/notes/note-open");
+    expect(noteLink).toHaveClass("italic");
+    const recipeLink = screen.getByRole("link", { name: "Sauce" });
+    expect(recipeLink).toHaveAttribute("href", "/recipes/rec1");
+    expect(recipeLink).not.toHaveClass("italic");
   });
 });
 
@@ -302,9 +554,6 @@ describe("IngredientCard edit mode", () => {
     );
     const adder = screen.getByRole("group", { name: "New base ingredient" });
     expect(within(adder).getByLabelText("Relationship")).toHaveFocus();
-    expect(
-      within(adder).queryByRole("option", { name: /as a new ingredient/ })
-    ).toBeNull();
 
     fireEvent.click(
       within(adder).getByRole("button", { name: "Add base ingredient" })
@@ -368,6 +617,50 @@ describe("IngredientCard edit mode", () => {
     expect(
       screen.queryByLabelText("How canned tomatoes relates to tomato")
     ).toBeNull();
+  });
+
+  it("can create a new proposed base ingredient from the picker", async () => {
+    const created = {
+      id: "00000000-0000-4000-8000-0000000000aa",
+      name: "venison",
+    };
+    const onCreateOption = vi.fn(async () => created);
+    const { onSave } = renderCard(
+      { ...canned, name: "venison backstrap", relationships: [] },
+      { search: [], onCreateOption }
+    );
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Add a base ingredient" })
+    );
+    const adder = screen.getByRole("group", { name: "New base ingredient" });
+    fireEvent.change(within(adder).getByLabelText("Relationship"), {
+      target: { value: "PART_OF" },
+    });
+    fireEvent.change(
+      within(adder).getByRole("combobox", { name: "Base ingredient" }),
+      { target: { value: "venison" } }
+    );
+    fireEvent.mouseDown(
+      await within(adder).findByRole("option", {
+        name: /Add “venison” as a new ingredient/,
+      })
+    );
+    await waitFor(() => expect(onCreateOption).toHaveBeenCalledWith("venison"));
+    fireEvent.click(
+      within(adder).getByRole("button", { name: "Add base ingredient" })
+    );
+
+    expect(
+      screen.getByLabelText("How venison backstrap relates to venison")
+    ).toHaveValue("PART_OF");
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(onSave).mock.calls[0]![0]).toMatchObject({
+      relationships: [
+        { ingredientId: created.id, relationshipType: "PART_OF" },
+      ],
+    });
   });
 
   it("offers the five closest existing ingredients as substitutes, and removes them", async () => {

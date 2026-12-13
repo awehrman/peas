@@ -14,14 +14,22 @@ const consoleSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
 describe("UploadService", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    // Reset environment variables
     delete process.env.NEXT_PUBLIC_UPLOAD_ENDPOINT;
+    delete process.env.VITE_UPLOAD_ENDPOINT;
   });
 
   describe("getUploadEndpoint", () => {
+    it("should prefer VITE_UPLOAD_ENDPOINT over NEXT_PUBLIC_", () => {
+      process.env.NEXT_PUBLIC_UPLOAD_ENDPOINT = "https://legacy.example.com/upload";
+      process.env.VITE_UPLOAD_ENDPOINT = "https://api.example.com/upload";
+
+      const endpoint = (UploadService as any).getUploadEndpoint();
+
+      expect(endpoint).toBe("https://api.example.com/upload");
+    });
+
     it("should use environment variable when available", () => {
-      process.env.NEXT_PUBLIC_UPLOAD_ENDPOINT =
-        "https://api.example.com/upload";
+      process.env.VITE_UPLOAD_ENDPOINT = "https://api.example.com/upload";
 
       // Access the private method through any
       const endpoint = (UploadService as any).getUploadEndpoint();

@@ -1,4 +1,3 @@
-"use client";
 
 import { RankedList, StatCard, StatTile, formatCount } from "./stat-charts";
 
@@ -9,7 +8,7 @@ import { formatDate } from "../../shared";
 import type { CorpusAnalytics } from "../types";
 
 /**
- * What the collection says about its foods (Phase 8-D): settled mentions, foods with and without mentions, the most-used foods counting their kinds and parts (the direct count beside each), rare foods, and how foods are prepared and described. The most-used list by direct lines is the dashboard's "Most-used ingredients" card.
+ * Ingredient usage across notes: settled mentions, ingredients with and without mentions, most-used ingredients counting kinds and parts, rare ingredients, and how ingredients are prepared and described. The most-used list by direct lines is the dashboard's "Most-used ingredients" card.
  *
  * @example
  * <CorpusAnalyticsSection analytics={data.corpusAnalytics} />
@@ -26,7 +25,7 @@ export function CorpusAnalyticsSection({
           id="corpus-analytics"
           className="text-lg font-semibold text-greyscale-900"
         >
-          Foods in the collection
+          Ingredient usage
         </h2>
         <p className="text-xs text-muted-foreground">
           Updated {formatDate(analytics.computedAt)}
@@ -37,48 +36,52 @@ export function CorpusAnalyticsSection({
         <StatTile
           label="Settled mentions"
           value={analytics.settledMentions}
-          detail="Resolved or verified"
+          detail="Resolved or verified on a line"
         />
         <StatTile
-          label="Foods mentioned"
+          label="Ingredients mentioned"
           value={analytics.conceptsWithMentions}
+          detail="In at least one note"
         />
         <StatTile
-          label="Rare foods"
+          label="Rare ingredients"
           value={analytics.rareConceptCount}
           detail="In one or two notes"
         />
         <StatTile
-          label="Approved foods not yet seen"
+          label="Approved, unused"
           value={analytics.unusedVerifiedConcepts}
+          detail="Approved ingredients not in any note"
         />
       </div>
       <div className="grid gap-6 md:grid-cols-2 xl:grid-cols-4">
         <StatCard
-          title="With kinds and parts"
-          description="Mentions of a food and its more specific foods"
+          title="Including kinds and parts"
+          description="Mentions of an ingredient plus its more specific kinds and parts"
         >
           <RankedList
-            label="Most-used foods with kinds and parts"
+            label="Most-used ingredients including kinds and parts"
             unit={["mention", "mentions"]}
             emptyLabel="No settled mentions yet."
             items={analytics.topExpanded.map((rank) => ({
               key: rank.concept.id,
               label: `${rank.concept.canonicalName} (${formatCount(rank.directMentions)} directly)`,
               count: rank.expandedMentions,
-              href: `/concepts/${rank.concept.id}`,
+              href: `/ingredients?id=${encodeURIComponent(rank.concept.id)}`,
             }))}
           />
         </StatCard>
         <StatCard
-          title="Rare foods"
+          title="Rare ingredients"
           description="Mentioned in one or two notes"
         >
           {analytics.rare.length === 0 ? (
-            <p className="text-sm text-muted-foreground">No rare foods yet.</p>
+            <p className="text-sm text-muted-foreground">
+              No rare ingredients yet.
+            </p>
           ) : (
             <ul
-              aria-label="Rare foods"
+              aria-label="Rare ingredients"
               className="flex flex-col gap-1.5 text-sm"
             >
               {analytics.rare.map((rank) => (
@@ -87,7 +90,7 @@ export function CorpusAnalyticsSection({
                   className="flex items-baseline justify-between gap-3"
                 >
                   <AppLink
-                    href={`/concepts/${rank.concept.id}`}
+                    href={`/ingredients?id=${encodeURIComponent(rank.concept.id)}`}
                     className="truncate hover:underline"
                   >
                     {rank.concept.canonicalName}
@@ -101,23 +104,29 @@ export function CorpusAnalyticsSection({
             </ul>
           )}
         </StatCard>
-        <StatCard title="Preparations" description="How foods are prepared">
+        <StatCard
+          title="Preparations"
+          description="How ingredient lines are prepared"
+        >
           <RankedList
             label="Preparations"
             unit={["mention", "mentions"]}
             emptyLabel="No preparations recorded yet."
             items={analytics.preparations.map((row) => ({
               key: row.preparationKey,
-              label: `${row.label} (${formatCount(row.concepts)} ${row.concepts === 1 ? "food" : "foods"})`,
+              label: `${row.label} (${formatCount(row.concepts)} ${row.concepts === 1 ? "ingredient" : "ingredients"})`,
               count: row.mentions,
             }))}
           />
         </StatCard>
-        <StatCard title="Descriptions" description="Attributes on mentions">
+        <StatCard
+          title="Properties"
+          description="Attributes on resolved ingredient mentions"
+        >
           <RankedList
-            label="Descriptions"
+            label="Properties"
             unit={["mention", "mentions"]}
-            emptyLabel="No attributes recorded yet."
+            emptyLabel="No properties recorded yet."
             items={analytics.attributes.map((row) => ({
               key: `${row.definitionKey}:${row.valueKey}`,
               label: `${row.definitionName}: ${row.label}`,

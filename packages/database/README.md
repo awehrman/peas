@@ -113,8 +113,9 @@ Run in this order, or all at once with `db:seed:all`; each is idempotent and bum
 | --- | --- |
 | `db:seed` | Base recipe categories and ingredient tags |
 | `db:seed:ontology` | Attribute dimensions, values, and preparation operations from `@peas/parser/v2` |
+| `db:seed:units` | Measure units from the parser `UNIT_TABLE` into `MeasureUnit` (insert missing builtins only; curator edits stick) |
 | `db:seed:modifiers` | The 99 reviewed modifier entries in `packages/parser/fixtures/lexicon/modifiers.seed.json` (ACTIVE), resolved against the vocabulary |
-| `db:seed:foods` | The starter foods in `packages/parser/fixtures/lexicon/starter-foods.seed.json`: chicken and its parts, dairy, pantry staples, produce, and oils, with canonical, plural, and alias names, relationships (chicken thigh PART_OF chicken, kosher salt IS_A salt, ...), characterizing attributes, and attribute applicability (bone and skin apply to chicken, so "boneless skinless chicken thighs" keeps both). Concepts are matched by canonical name. Every food is seeded approved (VERIFIED, with ACTIVE names); set `status: "PROPOSED"` on the file or on a food to put foods in the review queue instead. |
+| `db:seed:foods` | Loads `packages/parser/fixtures/lexicon/starter-foods.seed.json` (empty by default so resets do not pre-load pantry concepts). Pass another path for a fixture such as `starter-foods.test.json`. Concepts are matched by canonical name. Foods in a non-empty seed are approved (VERIFIED, with ACTIVE names) unless `status: "PROPOSED"` is set on the file or a food. |
 
 `db:evaluate:resolution [--limit 5000] [--export-snapshot path]` writes a read-only resolution report over stored lines to `packages/parser/fixtures/reports/resolution.db.md`.
 
@@ -181,7 +182,7 @@ The `add_food_ontology` migration adds what Prisma cannot model: the `pg_trgm` e
 - `npm run db:push` - Build schema and push to database (throwaway databases only)
 - `yarn db:seed:ontology` - Seed attribute dimensions, values, and preparation operations from `@peas/parser/v2` (idempotent; bumps the lexicon revision only when something was added)
 - `yarn db:seed:modifiers` - Seed reviewed modifier lexicon entries (after `db:seed:ontology`)
-- `yarn db:seed:foods` - Seed the starter foods with their names and hierarchy (after `db:seed:modifiers`)
+- `yarn db:seed:foods` - Load starter foods from the seed file (empty by default; after `db:seed:modifiers`)
 - `yarn db:seed:all` - Every seed above, in order (`yarn reset` at the repository root runs it after clearing everything but users)
 - `yarn db:evaluate:resolution` - Resolution report against the live database (read-only)
 - `yarn pull:fixtures --discovery <id>` - A structural pattern's lines as pending golden cases in `packages/parser/fixtures/golden/pending/` (read-only)

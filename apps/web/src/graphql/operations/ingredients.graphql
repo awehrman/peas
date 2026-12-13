@@ -58,11 +58,27 @@ query IngredientDetail($id: ID!) {
     categories
     tags
     referenceCount
+    canDelete
     references {
       id
       reference
       noteId
       noteTitle
+      recipeId
+      recipeTitle
+    }
+    definedIn {
+      id
+      noteId
+      noteTitle
+      recipeId
+      recipeTitle
+      blockIndex
+    }
+    composedRecipe {
+      id
+      title
+      noteId
     }
   }
 }
@@ -85,6 +101,12 @@ mutation CreateIngredient($input: IngredientCreateInput!) {
   createIngredient(input: $input) {
     ...PayloadFields
     id
+  }
+}
+
+mutation DeleteIngredient($id: ID!) {
+  deleteIngredient(id: $id) {
+    ...PayloadFields
   }
 }
 

@@ -1,4 +1,3 @@
-"use client";
 
 import { type FormEvent, type ReactNode, useEffect, useId, useState } from "react";
 
@@ -136,7 +135,7 @@ export function CategoriesPageContent({
                     {category.concept ? (
                       <p className="text-xs text-greyscale-600">
                         Recipes with{" "}
-                        <AppLink href={`/concepts/${category.concept.id}`} className="underline">
+                        <AppLink href={`/ingredients?id=${encodeURIComponent(category.concept.id)}`} className="underline">
                           {category.concept.canonicalName}
                         </AppLink>{" "}
                         (
@@ -194,7 +193,7 @@ function EditCategoryDialog({
         <DialogHeader>
           <DialogTitle>Edit {category.name}</DialogTitle>
           <DialogDescription>
-            Changing the food or relationships recomputes suggestions in the background. Accepted and rejected memberships are kept.
+            Changing the ingredient or relationships recomputes suggestions in the background. Accepted and rejected memberships are kept.
           </DialogDescription>
         </DialogHeader>
         <CategoryForm
@@ -296,7 +295,7 @@ function CategoryForm({
         <Input id={`${formId}-description`} value={description} onChange={(event) => setDescription(event.target.value)} />
       </div>
       <ConceptPicker
-        label="Suggest recipes that use this food (optional)"
+        label="Suggest recipes that use this ingredient (optional)"
         value={concept}
         onChange={setConcept}
         onSearch={onSearchConcepts}

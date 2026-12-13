@@ -3,6 +3,11 @@ import type { UnitDimension } from "../ast/types.js";
 export interface UnitDefinition {
   id: string;
   dimension: UnitDimension;
+  /**
+   * Preferred spelling when rendering a matched unit ("tsp", "fl oz").
+   * Defaults to `id` with underscores turned into spaces.
+   */
+  display?: string;
   /** Case-insensitive spellings, singular and plural. */
   aliases: string[];
   /** Spellings whose case matters ("T" is a tablespoon, "t" a teaspoon). */
@@ -166,6 +171,7 @@ export const UNIT_TABLE: UnitDefinition[] = [
   { id: "cube", dimension: "COUNT", aliases: withPlural("cube") },
   { id: "knob", dimension: "COUNT", aliases: withPlural("knob") },
   { id: "dollop", dimension: "COUNT", aliases: withPlural("dollop") },
+  { id: "pat", dimension: "COUNT", aliases: withPlural("pat") },
   { id: "dozen", dimension: "COUNT", aliases: withPlural("dozen") },
   { id: "rack", dimension: "COUNT", aliases: withPlural("rack") },
   { id: "slab", dimension: "COUNT", aliases: withPlural("slab") },
@@ -239,23 +245,29 @@ interface AliasEntry {
   unit: UnitDefinition;
 }
 
-const ALIASES: AliasEntry[] = UNIT_TABLE.flatMap((unit) => {
-  const abbreviations = new Set(unit.abbreviations ?? []);
-  return [
-    ...unit.aliases.map((alias) => ({
-      text: alias.toLowerCase(),
-      caseSensitive: false,
-      abbreviation: abbreviations.has(alias),
-      unit,
-    })),
-    ...(unit.caseSensitiveAliases ?? []).map((alias) => ({
-      text: alias,
-      caseSensitive: true,
-      abbreviation: abbreviations.has(alias),
-      unit,
-    })),
-  ];
-}).sort((a, b) => b.text.length - a.text.length);
+function aliasEntriesFor(units: readonly UnitDefinition[]): AliasEntry[] {
+  return units
+    .flatMap((unit) => {
+      const abbreviations = new Set(unit.abbreviations ?? []);
+      return [
+        ...unit.aliases.map((alias) => ({
+          text: alias.toLowerCase(),
+          caseSensitive: false,
+          abbreviation: abbreviations.has(alias),
+          unit,
+        })),
+        ...(unit.caseSensitiveAliases ?? []).map((alias) => ({
+          text: alias,
+          caseSensitive: true,
+          abbreviation: abbreviations.has(alias),
+          unit,
+        })),
+      ];
+    })
+    .sort((a, b) => b.text.length - a.text.length);
+}
+
+const DEFAULT_ALIASES = aliasEntriesFor(UNIT_TABLE);
 
 const LETTER_OR_DIGIT = /[\p{L}\p{N}]/u;
 
@@ -277,15 +289,22 @@ export interface UnitMatcher {
  * boundary; single-letter units also may not be followed by "-" or "'"
  * so "t-bone" is not a teaspoon (the inch mark in `2"-piece` still is a unit),
  * unless the hyphen starts the other end of a range ("800g-1kg").
+ *
+ * Pass `units` from the resolver snapshot when running against a teachable DB table; defaults to `UNIT_TABLE`.
  */
-export function createUnitMatcher(text: string): UnitMatcher {
+export function createUnitMatcher(
+  text: string,
+  units: readonly UnitDefinition[] = UNIT_TABLE
+): UnitMatcher {
   const lower = text.toLowerCase();
+  const aliases =
+    units === UNIT_TABLE ? DEFAULT_ALIASES : aliasEntriesFor(units);
 
   return {
     matchAt(offset) {
       if (isLetter(text[offset - 1])) return null;
 
-      for (const alias of ALIASES) {
+      for (const alias of aliases) {
         const source = alias.caseSensitive ? text : lower;
         if (!source.startsWith(alias.text, offset)) continue;
 
@@ -321,6 +340,26 @@ export function createUnitMatcher(text: string): UnitMatcher {
   };
 }
 
-export function getUnitDefinition(id: string): UnitDefinition | undefined {
-  return UNIT_TABLE.find((unit) => unit.id === id);
+export function getUnitDefinition(
+  id: string,
+  units: readonly UnitDefinition[] = UNIT_TABLE
+): UnitDefinition | undefined {
+  return units.find((unit) => unit.id === id);
+}
+
+/**
+ * Preferred spelling for a unit id after parse ("tsp", "fl oz"), regardless of
+ * how the recipe wrote it ("TSP", "t", "teaspoon", "fl. oz").
+ *
+ * @example
+ * preferredUnitDisplay("tsp")   // "tsp"
+ * preferredUnitDisplay("fl_oz") // "fl oz"
+ */
+export function preferredUnitDisplay(
+  id: string,
+  units: readonly UnitDefinition[] = UNIT_TABLE
+): string {
+  const defined = getUnitDefinition(id, units)?.display;
+  if (defined) return defined;
+  return id.replaceAll("_", " ");
 }

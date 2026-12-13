@@ -87,6 +87,7 @@ export async function writeProcessedLines(
       partIndex: true,
       resolutionStatus: true,
       conceptId: true,
+      lexiconRevision: true,
     },
   });
   const previous = new Map(
@@ -117,6 +118,7 @@ export async function writeProcessedLines(
         verifiedAt: true,
         resolutionStatus: true,
         conceptId: true,
+        lexiconRevision: true,
       },
     });
     for (const mention of stored) {
@@ -126,7 +128,8 @@ export async function writeProcessedLines(
       if (
         !old ||
         old.resolutionStatus !== mention.resolutionStatus ||
-        old.conceptId !== mention.conceptId
+        old.conceptId !== mention.conceptId ||
+        old.lexiconRevision !== mention.lexiconRevision
       )
         result.mentionsChanged += 1;
     }
@@ -148,7 +151,10 @@ export async function writeProcessedLines(
         payload: discovery.payload,
         evidence: [],
       };
-      group.payload = discovery.payload;
+      group.payload =
+        discovery.payload.type === "RESOLUTION_REVIEW"
+          ? { ...discovery.payload, mentionId: mention.id }
+          : discovery.payload;
       if (
         !group.evidence.some((evidence) => evidence.mentionId === mention.id)
       ) {
@@ -167,7 +173,7 @@ export async function writeProcessedLines(
     await upsertDiscoveries(tx, [...grouped.values()], context.revision);
     result.discoveriesTouched = grouped.size;
   }
-  await dropStaleStructuralEvidence(
+  await dropStaleDiscoveryEvidence(
     tx,
     processed.map(({ line }) => line.id),
     [...grouped.values()]
@@ -176,35 +182,58 @@ export async function writeProcessedLines(
 }
 
 /**
- * After lines are reparsed, removes STRUCTURAL_PATTERN evidence they no longer produce (the grammar learned the structure) and resolves structural discoveries left with no evidence, so a grammar fix shows up in the review queue and the health page.
+ * Line-local discovery kinds that `discover()` re-emits each time a line is processed. Evidence for these is pruned when a reprocess no longer produces them (taught food, fixed grammar, etc.).
  */
-async function dropStaleStructuralEvidence(
+const LINE_SCOPED_DISCOVERY_TYPES = [
+  "STRUCTURAL_PATTERN",
+  "UNKNOWN_FOOD_PHRASE",
+  "UNKNOWN_MODIFIER",
+  "AMBIGUOUS_MATCH",
+  "RESOLUTION_REVIEW",
+] as const;
+
+type LineScopedDiscoveryType = (typeof LINE_SCOPED_DISCOVERY_TYPES)[number];
+
+function isLineScopedDiscoveryType(
+  type: string
+): type is LineScopedDiscoveryType {
+  return (LINE_SCOPED_DISCOVERY_TYPES as readonly string[]).includes(type);
+}
+
+/**
+ * After lines are reprocessed, removes line-scoped discovery evidence they no longer produce (unknown foods that were taught, modifiers that were classified, grammar that learned a structure) and resolves discoveries left with no evidence, so the Teach queue and health page catch up without a separate discoveryId close.
+ */
+async function dropStaleDiscoveryEvidence(
   tx: DbClient,
   lineIds: readonly string[],
   emitted: readonly DiscoveryCandidate[]
 ): Promise<void> {
   const current = new Set(
     emitted
-      .filter((candidate) => candidate.payload.type === "STRUCTURAL_PATTERN")
+      .filter((candidate) => isLineScopedDiscoveryType(candidate.payload.type))
       .flatMap((candidate) =>
         candidate.evidence.map(
-          (evidence) => `${candidate.key}|${evidence.mentionId}`
+          (evidence) =>
+            `${candidate.payload.type}|${candidate.key}|${evidence.mentionId}`
         )
       )
   );
   const existing = await tx.discoveryEvidence.findMany({
     where: {
       mention: { parsedLineId: { in: [...lineIds] } },
-      discovery: { type: "STRUCTURAL_PATTERN" },
+      discovery: { type: { in: [...LINE_SCOPED_DISCOVERY_TYPES] } },
     },
     select: {
       discoveryId: true,
       mentionId: true,
-      discovery: { select: { key: true, status: true } },
+      discovery: { select: { key: true, type: true, status: true } },
     },
   });
   const stale = existing.filter(
-    (row) => !current.has(`${row.discovery.key}|${row.mentionId}`)
+    (row) =>
+      !current.has(
+        `${row.discovery.type}|${row.discovery.key}|${row.mentionId}`
+      )
   );
   if (stale.length === 0) return;
   for (const row of stale)
@@ -217,15 +246,15 @@ async function dropStaleStructuralEvidence(
       },
     });
   const affected = new Map(
-    stale.map((row) => [row.discoveryId, row.discovery.status])
+    stale.map((row) => [
+      row.discoveryId,
+      { status: row.discovery.status, type: row.discovery.type },
+    ])
   );
-  for (const [discoveryId, status] of affected) {
-    const remaining = await refreshDiscoveryCounts(
-      tx,
-      discoveryId,
-      "STRUCTURAL_PATTERN"
-    );
-    if (remaining === 0 && (status === "OPEN" || status === "DEFERRED"))
+  for (const [discoveryId, meta] of affected) {
+    if (!isLineScopedDiscoveryType(meta.type)) continue;
+    const remaining = await refreshDiscoveryCounts(tx, discoveryId, meta.type);
+    if (remaining === 0 && (meta.status === "OPEN" || meta.status === "DEFERRED"))
       await tx.discovery.update({
         where: { id: discoveryId },
         data: { status: "RESOLVED" },

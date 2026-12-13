@@ -1,4 +1,3 @@
-"use client";
 
 import { EditRecipeDialog, type UpdateRecipe } from "./edit-recipe-dialog";
 
@@ -22,18 +21,9 @@ import {
   type RecheckUrl,
   SourceList,
 } from "../../import-integrity/components/source-list";
-import { IngredientLineText } from "../../notes/components/ingredient-line-text";
+import { NoteIngredientLineDisplay } from "../../notes/components/note-line-display";
 import { SectionHeadingItem } from "../../notes/components/note-detail-page-content";
-import type { NoteMention } from "../../teach/mention-panel";
-import type { ConceptRef } from "../../teach/types";
 import type { RecipeDetail } from "../types";
-
-function conceptsOf(mentions: readonly NoteMention[]): ConceptRef[] {
-  const byId = new Map<string, ConceptRef>();
-  for (const mention of mentions)
-    if (mention.concept) byId.set(mention.concept.id, mention.concept);
-  return [...byId.values()];
-}
 
 interface RecipeDetailPageContentProps extends CategoryActions {
   recipe: RecipeDetail;
@@ -130,63 +120,52 @@ export function RecipeDetailPageContent({
         ) : null}
       </div>
 
-      <div className="grid gap-6 md:grid-cols-[1fr_1.5fr]">
-        <Card>
+      <div className="grid items-start gap-6 md:grid-cols-[1fr_1.5fr]">
+        <Card className="h-fit">
           <CardHeader>
             <CardTitle>
               <h2>Ingredients</h2>
             </CardTitle>
           </CardHeader>
-          <CardContent className="flex flex-col gap-4">
+          <CardContent className="px-4">
             {recipe.ingredientBlocks.length === 0 ? (
               <p className="text-sm text-greyscale-600">No ingredients.</p>
             ) : (
-              recipe.ingredientBlocks.map((block) => (
-                <ul
-                  key={block.blockIndex}
-                  aria-label={`Ingredient group ${block.blockIndex + 1}`}
-                  className="flex flex-col gap-1"
-                >
-                  {block.lines
-                    .filter(
-                      (line) =>
-                        line.isActive || line.lineKind === "SECTION_HEADING"
-                    )
-                    .map((line) =>
-                      line.lineKind === "SECTION_HEADING" ? (
-                        <SectionHeadingItem
-                          key={line.id}
-                          text={line.reference}
-                        />
-                      ) : (
-                        <li
-                          key={line.id}
-                          className="flex flex-wrap items-baseline gap-x-2"
-                        >
-                          <IngredientLineText
-                            reference={line.reference}
-                            parseStatus={line.parseStatus}
-                            mentions={line.mentions}
+              <div className="flex flex-col gap-5">
+                {recipe.ingredientBlocks.map((block) => {
+                  const visibleLines = block.lines.filter(
+                    (line) =>
+                      line.isActive || line.lineKind === "SECTION_HEADING"
+                  );
+                  if (visibleLines.length === 0) return null;
+                  return (
+                    <ul
+                      key={block.blockIndex}
+                      aria-label={`Ingredient group ${block.blockIndex + 1}`}
+                      className="flex flex-col gap-0.5"
+                    >
+                      {visibleLines.map((line) =>
+                        line.lineKind === "SECTION_HEADING" ? (
+                          <SectionHeadingItem
+                            key={line.id}
+                            text={line.reference}
                           />
-                          {conceptsOf(line.mentions).map((concept) => (
-                            <AppLink
-                              key={concept.id}
-                              href={`/concepts/${concept.id}`}
-                              className="text-xs text-primary underline underline-offset-2"
-                            >
-                              {concept.canonicalName}
-                            </AppLink>
-                          ))}
-                        </li>
-                      )
-                    )}
-                </ul>
-              ))
+                        ) : (
+                          <NoteIngredientLineDisplay
+                            key={line.id}
+                            line={line}
+                          />
+                        )
+                      )}
+                    </ul>
+                  );
+                })}
+              </div>
             )}
           </CardContent>
         </Card>
 
-        <Card>
+        <Card className="h-fit">
           <CardHeader>
             <CardTitle>
               <h2>Instructions</h2>

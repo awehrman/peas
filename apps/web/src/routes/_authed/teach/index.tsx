@@ -5,6 +5,7 @@ import {
 } from "~/graphql/generated";
 import { useMutationAction } from "~/lib/apollo/cache-coordinator-provider";
 import { optionalEnum, optionalText } from "~/lib/search";
+import { useTeachActions } from "~/lib/teach";
 
 import { useReadQuery } from "@apollo/client/react";
 import {
@@ -39,6 +40,7 @@ function TeachQueuePage() {
   const { data } = useReadQuery(queryRef);
   const { data: health } = useReadQuery(healthRef);
   const search = Route.useSearch();
+  const { onApplyDecision, onSearchConcepts } = useTeachActions();
   const onRefresh = useMutationAction(RefreshDiscoveriesDocument, {
     variables: () => ({}),
     payload: (result) => result.refreshDiscoveries,
@@ -52,6 +54,8 @@ function TeachQueuePage() {
       nextCursor={data.discoveryQueue.nextCursor ?? null}
       taughtMessage={search.taught ?? null}
       onRefresh={onRefresh}
+      onApplyDecision={onApplyDecision}
+      onSearchConcepts={onSearchConcepts}
       summary={<CorpusHealthCard health={health.corpusHealth} />}
     />
   );

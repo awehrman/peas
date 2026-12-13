@@ -139,7 +139,7 @@ describe("ConceptOccurrencesPageContent", () => {
     ).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "chicken thigh" })).toHaveAttribute(
       "href",
-      `/concepts/${THIGH.id}`
+      `/ingredients?id=${THIGH.id}`
     );
     expect(
       screen.getByText(/\(part of chicken\) · Dice · Bone: Boneless/)
@@ -210,7 +210,9 @@ describe("ConceptOccurrencesPageContent", () => {
       within(form).getByRole("option", { name: "Weeknight Book (2)" })
     ).toBeInTheDocument();
     fireEvent.click(
-      within(form).getByRole("checkbox", { name: "Include foods made from it" })
+      within(form).getByRole("checkbox", {
+        name: "Include ingredients made from it",
+      })
     );
     expect(onFiltersChange).toHaveBeenLastCalledWith({
       ...OFF,
@@ -230,7 +232,7 @@ describe("ConceptOccurrencesPageContent", () => {
     ).toBeInTheDocument();
     expect(
       screen.getByText(
-        "3 mentions, including kinds, parts, and foods made from it"
+        "3 mentions, including kinds, parts, and ingredients made from it"
       )
     ).toBeInTheDocument();
     fireEvent.click(

@@ -383,6 +383,49 @@ describe.skipIf(!hasTestDatabase)("teaching Peas (integration)", () => {
       ).rejects.toThrow("already decided");
     });
 
+    it("creates a concept with mentionId and discoveryId even when settle auto-resolves the discovery", async () => {
+      const [lineId] = await addLines(["½ cup american beautyberry jelly"]);
+      await backfillMentions(await context());
+      const mention = await mentionOf(lineId ?? "");
+      const discovery = await prisma.discovery.findUniqueOrThrow({
+        where: {
+          type_key: {
+            type: "UNKNOWN_FOOD_PHRASE",
+            key: "american beautyberry jelly",
+          },
+        },
+      });
+
+      const applied = await applyDecision({
+        payload: {
+          type: "CREATE_CONCEPT",
+          canonicalName: "american beautyberry jelly",
+          phrase: "american beautyberry jelly",
+          relationships: [],
+          plural: null,
+          mentionId: mention.id,
+        },
+        userId,
+        discoveryId: discovery.id,
+      });
+
+      expect(
+        await prisma.foodConcept.findFirst({
+          where: { canonicalName: "american beautyberry jelly" },
+          select: { id: true, status: true },
+        })
+      ).toMatchObject({ status: "PROPOSED" });
+      expect(
+        await prisma.discovery.findUniqueOrThrow({
+          where: { id: discovery.id },
+          select: { status: true, resolvedByDecisionId: true },
+        })
+      ).toEqual({
+        status: "RESOLVED",
+        resolvedByDecisionId: applied.decisionId,
+      });
+    });
+
     it("writes the same knowledge as the in-memory preview for every decision type", async () => {
       const [lineId] = await addLines(["1 cup flat-leaf parsley"]);
       await backfillMentions(await context());
@@ -530,6 +573,142 @@ describe.skipIf(!hasTestDatabase)("teaching Peas (integration)", () => {
           where: { sourceId: id("fresh-mozzarella") },
         })
       ).toBe(0);
+    });
+
+    it("flags a whole line for grammar review with mention evidence", async () => {
+      const [lineId] = await addLines([
+        "½ cup American beautyberry jelly (may substitute currant jelly)",
+      ]);
+      await backfillMentions(await context());
+      const mention = await mentionOf(lineId ?? "");
+
+      await applyDecision({
+        payload: {
+          type: "FLAG_GRAMMAR_REVIEW",
+          phrase:
+            "½ cup American beautyberry jelly (may substitute currant jelly)",
+          example:
+            "½ cup American beautyberry jelly (may substitute currant jelly)",
+          lineId,
+        },
+        userId,
+      });
+
+      const review = await prisma.discovery.findFirstOrThrow({
+        where: { type: "GRAMMAR_REVIEW", key: `line:${lineId}` },
+        select: {
+          status: true,
+          payload: true,
+          evidence: { select: { mentionId: true } },
+        },
+      });
+      expect(review.status).toBe("OPEN");
+      expect(review.payload).toMatchObject({
+        type: "GRAMMAR_REVIEW",
+        phrase:
+          "½ cup American beautyberry jelly (may substitute currant jelly)",
+      });
+      expect(review.evidence.map((row) => row.mentionId)).toContain(mention.id);
+    });
+
+    it("writes COMMENT lexicon entries and opens GRAMMAR_REVIEW only when flagged", async () => {
+      await applyDecision({
+        payload: { type: "IGNORE_TOKEN", token: "optional garnish" },
+        userId,
+      });
+      const comment = await prisma.lexiconEntry.findFirstOrThrow({
+        where: {
+          matchKey: entryMatchKey("optional garnish"),
+          role: "COMMENT",
+        },
+        select: { valueKey: true, targetKey: true, conceptId: true },
+      });
+      expect(comment).toEqual({
+        valueKey: "comment",
+        targetKey: "comment:comment",
+        conceptId: null,
+      });
+      expect(
+        await prisma.discovery.count({
+          where: {
+            type: "GRAMMAR_REVIEW",
+            key: entryMatchKey("optional garnish"),
+          },
+        })
+      ).toBe(0);
+
+      await applyDecision({
+        payload: {
+          type: "IGNORE_TOKEN",
+          token: "may substitute currant jelly",
+          flagForGrammarReview: true,
+        },
+        userId,
+      });
+      const review = await prisma.discovery.findFirstOrThrow({
+        where: {
+          type: "GRAMMAR_REVIEW",
+          key: entryMatchKey("may substitute currant jelly"),
+        },
+        select: { status: true, payload: true },
+      });
+      expect(review.status).toBe("OPEN");
+      expect(review.payload).toMatchObject({
+        type: "GRAMMAR_REVIEW",
+        phrase: "may substitute currant jelly",
+      });
+      expect(
+        await getDiscoveryCounts().then((counts) => counts.GRAMMAR_REVIEW)
+      ).toBeGreaterThan(0);
+    });
+
+    it("rejects a second ACTIVE degree for the same matchKey and retires with RETIRE_ENTRY", async () => {
+      const finely = await prisma.lexiconEntry.findFirstOrThrow({
+        where: { text: "finely", targetKey: "degree:fine", status: "ACTIVE" },
+        select: { id: true },
+      });
+      await expect(
+        applyDecision({
+          payload: {
+            type: "CLASSIFY_MODIFIER",
+            token: "finely",
+            role: "DEGREE",
+            valueKey: "rough",
+          },
+          userId,
+        })
+      ).rejects.toThrow(/already taught as a degree/);
+
+      await applyDecision({
+        payload: { type: "RETIRE_ENTRY", entryId: finely.id },
+        userId,
+      });
+      expect(
+        await prisma.lexiconEntry.findUniqueOrThrow({
+          where: { id: finely.id },
+          select: { status: true },
+        })
+      ).toMatchObject({ status: "DEPRECATED" });
+
+      await applyDecision({
+        payload: {
+          type: "CLASSIFY_MODIFIER",
+          token: "finely",
+          role: "DEGREE",
+          valueKey: "rough",
+        },
+        userId,
+      });
+      expect(
+        await prisma.lexiconEntry.findFirstOrThrow({
+          where: {
+            matchKey: "finely",
+            role: "DEGREE",
+            status: "ACTIVE",
+          },
+          select: { valueKey: true },
+        })
+      ).toMatchObject({ valueKey: "rough" });
     });
 
     it("edits a lexicon entry with a preview of the lines it changes, and reverts it, spelling included", async () => {
@@ -734,6 +913,126 @@ describe.skipIf(!hasTestDatabase)("teaching Peas (integration)", () => {
         await prisma.discovery.count({ where: { type: "VERIFIED_DRIFT" } })
       ).toBe(1);
     });
+
+    it("resolves open RELATIONSHIP_SUGGESTION cards when the matching edge is written", async () => {
+      const sourceConceptId = ontology.concepts["smoked-paprika"] ?? "";
+      const targetConceptId = ontology.concepts.paprika ?? "";
+      const suggestion = await prisma.discovery.create({
+        data: {
+          type: "RELATIONSHIP_SUGGESTION",
+          key: `name-suffix:${sourceConceptId}->${targetConceptId}`,
+          payload: {
+            type: "RELATIONSHIP_SUGGESTION",
+            sourceConceptId,
+            targetConceptId,
+            relationshipType: "IS_A",
+            evidence: '"smoked paprika" ends with "paprika"',
+          },
+          status: "OPEN",
+          firstSeenRevision: 1,
+          lastSeenRevision: 1,
+        },
+      });
+      const deferred = await prisma.discovery.create({
+        data: {
+          type: "RELATIONSHIP_SUGGESTION",
+          key: `name-suffix:${targetConceptId}->${sourceConceptId}`,
+          payload: {
+            type: "RELATIONSHIP_SUGGESTION",
+            sourceConceptId: targetConceptId,
+            targetConceptId: sourceConceptId,
+            relationshipType: "IS_A",
+            evidence: "wrong direction on purpose",
+          },
+          status: "DEFERRED",
+          firstSeenRevision: 1,
+          lastSeenRevision: 1,
+        },
+      });
+
+      const applied = await applyDecision({
+        payload: {
+          type: "ADD_RELATIONSHIP",
+          sourceConceptId,
+          targetConceptId,
+          relationshipType: "IS_A",
+        },
+        userId,
+      });
+
+      expect(
+        await prisma.discovery.findUniqueOrThrow({
+          where: { id: suggestion.id },
+          select: { status: true, resolvedByDecisionId: true },
+        })
+      ).toEqual({
+        status: "RESOLVED",
+        resolvedByDecisionId: applied.decisionId,
+      });
+      expect(
+        await prisma.discovery.findUniqueOrThrow({
+          where: { id: deferred.id },
+          select: { status: true },
+        })
+      ).toEqual({ status: "DEFERRED" });
+
+      const created = await applyDecision({
+        payload: {
+          type: "CREATE_CONCEPT",
+          canonicalName: "sea salt",
+          phrase: "sea salt",
+          relationships: [
+            {
+              targetConceptId: ontology.concepts.salt ?? "",
+              relationshipType: "IS_A",
+            },
+          ],
+        },
+        userId,
+      });
+      const seaSaltId = (
+        await prisma.foodConcept.findFirstOrThrow({
+          where: { canonicalName: "sea salt" },
+          select: { id: true },
+        })
+      ).id;
+      const createSuggestion = await prisma.discovery.create({
+        data: {
+          type: "RELATIONSHIP_SUGGESTION",
+          key: `name-suffix:${seaSaltId}->${ontology.concepts.salt}`,
+          payload: {
+            type: "RELATIONSHIP_SUGGESTION",
+            sourceConceptId: seaSaltId,
+            targetConceptId: ontology.concepts.salt,
+            relationshipType: "IS_A",
+            evidence: '"sea salt" ends with "salt"',
+          },
+          status: "OPEN",
+          firstSeenRevision: 1,
+          lastSeenRevision: 1,
+        },
+      });
+      // Edge already exists from CREATE_CONCEPT; writing it again still closes matching cards.
+      const again = await applyDecision({
+        payload: {
+          type: "ADD_RELATIONSHIP",
+          sourceConceptId: seaSaltId,
+          targetConceptId: ontology.concepts.salt ?? "",
+          relationshipType: "IS_A",
+        },
+        userId,
+      });
+      expect(
+        await prisma.discovery.findUniqueOrThrow({
+          where: { id: createSuggestion.id },
+          select: { status: true, resolvedByDecisionId: true },
+        })
+      ).toEqual({
+        status: "RESOLVED",
+        resolvedByDecisionId: again.decisionId,
+      });
+      expect(created.decisionId).not.toBe(again.decisionId);
+    });
   });
 
   describe("merge", () => {
@@ -814,6 +1113,16 @@ describe.skipIf(!hasTestDatabase)("teaching Peas (integration)", () => {
           where: { conceptId: merged, status: { not: "DEPRECATED" } },
         })
       ).toBe(0);
+      expect(
+        await prisma.lexiconEntry.findMany({
+          where: {
+            conceptId: survivor,
+            matchKey: "fresh mozzarella",
+            status: { not: "DEPRECATED" },
+          },
+          select: { kind: true },
+        })
+      ).toEqual([{ kind: "ALIAS" }]);
       expect(
         await prisma.foodRelationship.count({
           where: { OR: [{ sourceId: merged }, { targetId: merged }] },

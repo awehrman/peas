@@ -138,9 +138,13 @@ export async function createLexiconEntries(
           input.role === "ATTRIBUTE" ? (input.attributeValueId ?? null) : null,
         preparationId:
           input.role === "PREPARATION" ? (input.preparationId ?? null) : null,
-        valueKey: ["DEGREE", "MEASUREMENT_MODIFIER", "INSTRUCTION"].includes(
-          input.role
-        )
+        valueKey: [
+          "DEGREE",
+          "MEASUREMENT_MODIFIER",
+          "INSTRUCTION",
+          "COMMENT",
+          "FOOD_PART",
+        ].includes(input.role)
           ? (input.valueKey ?? null)
           : null,
         targetKey,
@@ -184,7 +188,7 @@ export interface LexiconEntryRefRecord {
   conceptId: string | null;
   attributeValueId: string | null;
   preparationId: string | null;
-  /** DEGREE, MEASUREMENT_MODIFIER, and INSTRUCTION targets, e.g. "fine". */
+  /** DEGREE, MEASUREMENT_MODIFIER, INSTRUCTION, COMMENT, and FOOD_PART targets, e.g. "fine" or "zest". */
   valueKey: string | null;
   /** Readable target: concept name, "definition: value", preparation key, or value key. */
   targetLabel: string;

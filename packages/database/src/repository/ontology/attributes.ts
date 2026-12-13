@@ -49,6 +49,30 @@ export async function getAttributeVocabulary(
 }
 
 /**
+ * Adds an attribute dimension (e.g. fat_content, packaging).
+ *
+ * @example
+ * await addAttributeDefinition(tx, { key: "packaging", name: "Packaging" }) // { id: "0193..." }
+ */
+export async function addAttributeDefinition(
+  tx: DbClient,
+  input: { key: string; name: string }
+): Promise<{ id: string }> {
+  try {
+    return await tx.attributeDefinition.create({
+      data: input,
+      select: { id: true },
+    });
+  } catch (error) {
+    if (isUniqueViolation(error))
+      throw new OntologyError(
+        `The attribute dimension "${input.key}" already exists`
+      );
+    throw error;
+  }
+}
+
+/**
  * Adds a value to a dimension.
  *
  * @example

@@ -98,3 +98,18 @@ mutation DecideStructurePattern(
     skipped
   }
 }
+
+mutation RefileNoteLine($lineId: ID!, $source: LineKind!, $label: LineKind!) {
+  refileNoteLine(lineId: $lineId, source: $source, label: $label) {
+    ...PayloadFields
+    proposal {
+      ...StructureProposalFields
+    }
+  }
+}
+
+mutation UpdateInstructionLineText($lineId: ID!, $text: String!) {
+  updateInstructionLineText(lineId: $lineId, text: $text) {
+    ...PayloadFields
+  }
+}

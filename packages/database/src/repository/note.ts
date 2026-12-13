@@ -1,4 +1,5 @@
-import type { Prisma } from "@prisma/client";
+import { PARSER_VERSION } from "@peas/parser/v2";
+import { Prisma } from "@prisma/client";
 
 import { prisma } from "../client.js";
 import {
@@ -594,6 +595,46 @@ export async function updateParsingErrorCount(noteId: string): Promise<void> {
   }
 }
 
+export interface NoteUnknownLineStats {
+  parsedUnknownCount: number;
+  ingredientLineCount: number;
+  instructionLineCount: number;
+}
+
+/**
+ * Counts for the notes-list unknown %: active ingredient lines with leftover unknown text, plus total ingredient and instruction rows.
+ *
+ * @example
+ * await getNoteUnknownLineStats(noteId) // { parsedUnknownCount: 3, ingredientLineCount: 14, instructionLineCount: 6 }
+ */
+export async function getNoteUnknownLineStats(
+  noteId: string
+): Promise<NoteUnknownLineStats> {
+  const [unknownRows, ingredientLineCount, instructionLineCount] =
+    await Promise.all([
+      prisma.$queryRaw<{ count: number }[]>`
+        SELECT COUNT(DISTINCT pil.id)::int AS count
+        FROM "IngredientMention" im
+        JOIN "ParsedIngredientLine" pil ON pil.id = im."parsedLineId"
+        WHERE pil."noteId" = ${noteId}
+          AND pil."isActive" = true
+          AND pil."lineKind" = 'INGREDIENT'
+          AND (
+            im."resolutionStatus" = 'UNRESOLVED'
+            OR jsonb_array_length(COALESCE(im.resolution->'unresolved', '[]'::jsonb)) > 0
+          )
+      `,
+      prisma.parsedIngredientLine.count({ where: { noteId } }),
+      prisma.parsedInstructionLine.count({ where: { noteId } }),
+    ]);
+
+  return {
+    parsedUnknownCount: unknownRows[0]?.count ?? 0,
+    ingredientLineCount,
+    instructionLineCount,
+  };
+}
+
 /**
  * Save a category to a note
  * @param noteId The ID of the note to save the category to
@@ -767,6 +808,20 @@ export const NOTE_STATUSES = [
 
 export type NoteStatusValue = (typeof NOTE_STATUSES)[number];
 
+export const NOTE_SORT_FIELDS = [
+  "title",
+  "status",
+  "ingredients",
+  "instructions",
+  "unknowns",
+  "notebook",
+  "imported",
+] as const;
+
+export type NoteSortField = (typeof NOTE_SORT_FIELDS)[number];
+
+export type NoteSortDirection = "asc" | "desc";
+
 export interface NotesPageQuery {
   status?: NoteStatusValue;
   query?: string;
@@ -774,14 +829,20 @@ export interface NotesPageQuery {
   includeArchived?: boolean;
   page?: number;
   pageSize?: number;
+  sort?: NoteSortField;
+  direction?: NoteSortDirection;
 }
+
+/** Notes that already have a recipe live under /recipes, not /notes. */
+const UNPROMOTED_NOTE: Prisma.NoteWhereInput = { recipe: { is: null } };
 
 export interface NoteListItemRecord {
   id: string;
   title: string | null;
   status: NoteStatusValue;
   duplicateConfidence: number | null;
-  parsingErrorCount: number;
+  /** Active ingredient lines with leftover unknown text (UNRESOLVED status or non-empty resolution.unresolved). */
+  parsedUnknownCount: number;
   ingredientLineCount: number;
   instructionLineCount: number;
   thumbnailUrl: string | null;
@@ -850,13 +911,68 @@ export interface NoteDetailRecord {
     isActive: boolean;
     lineKind: NoteIngredientLineRecord["lineKind"];
   }[];
+  /** Ingredient blocks marked as composed-food definitions. */
+  components: {
+    id: string;
+    blockIndex: number;
+    headingLineId: string | null;
+    headingText: string | null;
+    conceptId: string;
+    conceptName: string;
+  }[];
+  /** Stored note content: extracted lines joined by newlines. */
+  html: string;
   recipeId: string | null;
+  /** Running parser version used when reparsing this note. */
+  currentParserVersion: string;
 }
 
 const DEFAULT_NOTES_PAGE_SIZE = 25;
 
+const noteListSelect = {
+  id: true,
+  title: true,
+  status: true,
+  duplicateConfidence: true,
+  archivedAt: true,
+  createdAt: true,
+  evernoteMetadata: { select: { notebook: true } },
+  images: {
+    select: { thumbnailImageUrl: true, originalImageUrl: true },
+    take: 1,
+  },
+  recipe: { select: { id: true } },
+  _count: {
+    select: { parsedIngredientLines: true, parsedInstructionLines: true },
+  },
+} satisfies Prisma.NoteSelect;
+
+function notesOrderBy(
+  sort: NoteSortField,
+  direction: NoteSortDirection
+): Prisma.NoteOrderByWithRelationInput[] {
+  const secondary: Prisma.NoteOrderByWithRelationInput = { createdAt: "desc" };
+  switch (sort) {
+    case "title":
+      return [{ title: direction }, secondary];
+    case "status":
+      return [{ status: direction }, secondary];
+    case "ingredients":
+      return [{ parsedIngredientLines: { _count: direction } }, secondary];
+    case "instructions":
+      return [{ parsedInstructionLines: { _count: direction } }, secondary];
+    case "notebook":
+      return [{ evernoteMetadata: { notebook: direction } }, secondary];
+    case "imported":
+      return [{ createdAt: direction }];
+    case "unknowns":
+      return [{ createdAt: direction }];
+  }
+}
+
 /**
- * Paginated, filterable note list for the /notes page.
+ * Paginated, filterable, sortable note list for the /notes page.
+ * Promoted notes (ones with a Recipe) are omitted so the list stays the inbox.
  */
 export async function getNotesPage({
   status,
@@ -864,45 +980,70 @@ export async function getNotesPage({
   includeArchived = false,
   page = 1,
   pageSize = DEFAULT_NOTES_PAGE_SIZE,
+  sort = "imported",
+  direction = "desc",
 }: NotesPageQuery = {}): Promise<NotesPageResult> {
   const currentPage = Math.max(1, Math.floor(page));
   const trimmedQuery = query?.trim();
+  const sortField = NOTE_SORT_FIELDS.includes(sort as NoteSortField)
+    ? (sort as NoteSortField)
+    : "imported";
+  const sortDirection: NoteSortDirection =
+    direction === "asc" || direction === "desc" ? direction : "desc";
 
   const where: Prisma.NoteWhereInput = {
-    ...(status ? { status } : {}),
-    ...(includeArchived ? {} : { archivedAt: null }),
-    ...(trimmedQuery
-      ? { title: { contains: trimmedQuery, mode: "insensitive" } }
-      : {}),
+    AND: [
+      UNPROMOTED_NOTE,
+      ...(status ? [{ status }] : []),
+      ...(includeArchived ? [] : [{ archivedAt: null }]),
+      ...(trimmedQuery
+        ? [{ title: { contains: trimmedQuery, mode: "insensitive" as const } }]
+        : []),
+    ],
   };
+
+  const skip = (currentPage - 1) * pageSize;
 
   const [total, notes] = await Promise.all([
     prisma.note.count({ where }),
-    prisma.note.findMany({
-      where,
-      orderBy: { createdAt: "desc" },
-      skip: (currentPage - 1) * pageSize,
-      take: pageSize,
-      select: {
-        id: true,
-        title: true,
-        status: true,
-        duplicateConfidence: true,
-        parsingErrorCount: true,
-        archivedAt: true,
-        createdAt: true,
-        evernoteMetadata: { select: { notebook: true } },
-        images: {
-          select: { thumbnailImageUrl: true, originalImageUrl: true },
-          take: 1,
-        },
-        recipe: { select: { id: true } },
-        _count: {
-          select: { parsedIngredientLines: true, parsedInstructionLines: true },
-        },
-      },
-    }),
+    sortField === "unknowns"
+      ? findNotesOrderedByUnknowns({
+          status,
+          trimmedQuery,
+          includeArchived,
+          direction: sortDirection,
+          skip,
+          take: pageSize,
+        })
+      : prisma.note.findMany({
+          where,
+          orderBy: notesOrderBy(sortField, sortDirection),
+          skip,
+          take: pageSize,
+          select: noteListSelect,
+        }),
   ]);
+
+  const noteIds = notes.map((note) => note.id);
+  const unknownByNoteId = new Map<string, number>();
+  if (noteIds.length > 0) {
+    const unknownRows = await prisma.$queryRaw<
+      { noteId: string; count: number }[]
+    >`
+      SELECT pil."noteId" AS "noteId", COUNT(DISTINCT pil.id)::int AS count
+      FROM "IngredientMention" im
+      JOIN "ParsedIngredientLine" pil ON pil.id = im."parsedLineId"
+      WHERE pil."noteId" IN (${Prisma.join(noteIds)})
+        AND pil."isActive" = true
+        AND pil."lineKind" = 'INGREDIENT'
+        AND (
+          im."resolutionStatus" = 'UNRESOLVED'
+          OR jsonb_array_length(COALESCE(im.resolution->'unresolved', '[]'::jsonb)) > 0
+        )
+      GROUP BY pil."noteId"
+    `;
+    for (const row of unknownRows) unknownByNoteId.set(row.noteId, row.count);
+  }
 
   return {
     total,
@@ -915,7 +1056,7 @@ export async function getNotesPage({
         title: note.title,
         status: note.status,
         duplicateConfidence: note.duplicateConfidence,
-        parsingErrorCount: note.parsingErrorCount,
+        parsedUnknownCount: unknownByNoteId.get(note.id) ?? 0,
         ingredientLineCount: note._count.parsedIngredientLines,
         instructionLineCount: note._count.parsedInstructionLines,
         thumbnailUrl: image
@@ -928,6 +1069,79 @@ export async function getNotesPage({
       };
     }),
   };
+}
+
+async function findNotesOrderedByUnknowns({
+  status,
+  trimmedQuery,
+  includeArchived,
+  direction,
+  skip,
+  take,
+}: {
+  status?: NoteStatusValue;
+  trimmedQuery?: string;
+  includeArchived: boolean;
+  direction: NoteSortDirection;
+  skip: number;
+  take: number;
+}): Promise<Prisma.NoteGetPayload<{ select: typeof noteListSelect }>[]> {
+  const filters: Prisma.Sql[] = [
+    Prisma.sql`NOT EXISTS (SELECT 1 FROM "Recipe" r WHERE r."noteId" = n.id)`,
+  ];
+  if (!includeArchived) filters.push(Prisma.sql`n."archivedAt" IS NULL`);
+  if (status) filters.push(Prisma.sql`n.status = ${status}::"NoteStatus"`);
+  if (trimmedQuery)
+    filters.push(Prisma.sql`n.title ILIKE ${`%${trimmedQuery}%`}`);
+
+  // Share of ingredient+instruction rows that still have leftover unknown ingredient text.
+  const order =
+    direction === "asc"
+      ? Prisma.sql`COALESCE(u.unknowns, 0)::float / NULLIF(COALESCE(ing.lines, 0) + COALESCE(instr.lines, 0), 0) ASC NULLS FIRST, n."createdAt" DESC`
+      : Prisma.sql`COALESCE(u.unknowns, 0)::float / NULLIF(COALESCE(ing.lines, 0) + COALESCE(instr.lines, 0), 0) DESC NULLS LAST, n."createdAt" DESC`;
+
+  const idRows = await prisma.$queryRaw<{ id: string }[]>`
+    SELECT n.id
+    FROM "Note" n
+    LEFT JOIN (
+      SELECT pil."noteId" AS "noteId", COUNT(DISTINCT pil.id)::int AS unknowns
+      FROM "IngredientMention" im
+      JOIN "ParsedIngredientLine" pil ON pil.id = im."parsedLineId"
+      WHERE pil."isActive" = true
+        AND pil."lineKind" = 'INGREDIENT'
+        AND (
+          im."resolutionStatus" = 'UNRESOLVED'
+          OR jsonb_array_length(COALESCE(im.resolution->'unresolved', '[]'::jsonb)) > 0
+        )
+      GROUP BY pil."noteId"
+    ) u ON u."noteId" = n.id
+    LEFT JOIN (
+      SELECT "noteId", COUNT(*)::int AS lines
+      FROM "ParsedIngredientLine"
+      GROUP BY "noteId"
+    ) ing ON ing."noteId" = n.id
+    LEFT JOIN (
+      SELECT "noteId", COUNT(*)::int AS lines
+      FROM "ParsedInstructionLine"
+      GROUP BY "noteId"
+    ) instr ON instr."noteId" = n.id
+    WHERE ${Prisma.join(filters, " AND ")}
+    ORDER BY ${order}
+    LIMIT ${take} OFFSET ${skip}
+  `;
+
+  if (idRows.length === 0) return [];
+
+  const ids = idRows.map((row) => row.id);
+  const notes = await prisma.note.findMany({
+    where: { id: { in: ids } },
+    select: noteListSelect,
+  });
+  const byId = new Map(notes.map((note) => [note.id, note]));
+  return ids.flatMap((id) => {
+    const note = byId.get(id);
+    return note ? [note] : [];
+  });
 }
 
 /**
@@ -956,9 +1170,17 @@ export async function getNoteDetail(
 
   if (!note) return null;
 
-  const [sources, categories] = await Promise.all([
+  const [sources, categories, componentRows] = await Promise.all([
     getNoteSources(noteId),
     getNoteCategoryMemberships(noteId),
+    prisma.noteComponent.findMany({
+      where: { noteId },
+      include: {
+        headingLine: { select: { reference: true } },
+        concept: { select: { id: true, canonicalName: true } },
+      },
+      orderBy: { blockIndex: "asc" },
+    }),
   ]);
 
   const blocks = new Map<number, NoteIngredientLineRecord[]>();
@@ -1020,7 +1242,17 @@ export async function getNoteDetail(
       isActive: line.isActive,
       lineKind: line.lineKind,
     })),
+    components: componentRows.map((row) => ({
+      id: row.id,
+      blockIndex: row.blockIndex,
+      headingLineId: row.headingLineId,
+      headingText: row.headingLine?.reference ?? null,
+      conceptId: row.concept.id,
+      conceptName: row.concept.canonicalName,
+    })),
+    html: note.html,
     recipeId: note.recipe?.id ?? null,
+    currentParserVersion: PARSER_VERSION,
   };
 }
 

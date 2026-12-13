@@ -8,8 +8,10 @@ import { defineConfig, loadEnv } from "vite";
 const ENV_DIR = "../..";
 
 export default defineConfig(({ mode }) => {
-  // @peas/features still reads process.env.NEXT_PUBLIC_* (upload endpoint, websocket settings); inline them for the browser bundle.
-  const publicEnv = loadEnv(mode, ENV_DIR, "NEXT_PUBLIC_");
+  // @peas/features reads process.env.VITE_* (with NEXT_PUBLIC_* fallback); inline both for the browser bundle.
+  const vitePublic = loadEnv(mode, ENV_DIR, "VITE_");
+  const legacyPublic = loadEnv(mode, ENV_DIR, "NEXT_PUBLIC_");
+  const publicEnv = { ...legacyPublic, ...vitePublic };
 
   return {
     envDir: ENV_DIR,

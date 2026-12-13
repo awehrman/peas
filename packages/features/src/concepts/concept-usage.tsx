@@ -1,4 +1,3 @@
-"use client";
 
 import type {
   ConceptExplorerData,
@@ -107,7 +106,7 @@ export function ConceptUsagePanel({
 }: ConceptUsagePanelProps): ReactNode {
   const id = useId();
   const expandedLabel = options.includeMadeFrom
-    ? "With kinds, parts, and foods made from it"
+    ? "With kinds, parts, and ingredients made from it"
     : "With kinds and parts";
 
   return (
@@ -133,7 +132,7 @@ export function ConceptUsagePanel({
               }
             />
             <Label htmlFor={`${id}-made-from`} className="text-sm font-normal">
-              Include foods made from it
+              Include ingredients made from it
             </Label>
           </div>
           <div className="flex items-center gap-2">
@@ -244,7 +243,7 @@ function UsageCard({
         ) : null}
         <div className="flex flex-col gap-1">
           <h3 className="text-sm font-semibold text-greyscale-900">
-            More specific foods counted
+            More specific ingredients counted
           </h3>
           {usage.contributors.length === 0 ? (
             <p className="text-sm text-greyscale-600">
@@ -255,7 +254,7 @@ function UsageCard({
               {usage.contributors.map((row) => (
                 <li key={row.concept.id}>
                   <AppLink
-                    href={`/concepts/${row.concept.id}`}
+                    href={`/ingredients?id=${encodeURIComponent(row.concept.id)}`}
                     className="text-primary underline underline-offset-2"
                   >
                     {row.concept.canonicalName}

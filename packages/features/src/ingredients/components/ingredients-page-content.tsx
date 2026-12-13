@@ -1,4 +1,3 @@
-"use client";
 
 import {
   AddIngredientDialog,
@@ -6,7 +5,9 @@ import {
 } from "./add-ingredient-dialog";
 import {
   type CheckIngredientName,
+  type DeleteIngredient,
   IngredientCard,
+  type MergeIngredient,
   type SaveIngredient,
 } from "./ingredient-card";
 import { IngredientGroupList } from "./ingredient-group-list";
@@ -18,6 +19,7 @@ import { Placeholder, cn } from "@peas/components";
 import { Carrot } from "lucide-react";
 
 import { AppLink, buildHref, useAppNavigation } from "../../app-navigation";
+import type { PreviewDecision } from "../../teach/types";
 import type {
   IngredientDetail,
   IngredientGroup,
@@ -43,6 +45,10 @@ interface IngredientsPageContentProps {
   categoryOptions: string[];
   onSave: SaveIngredient;
   onCreate: CreateIngredient;
+  onDelete?: DeleteIngredient;
+  /** Merges the open ingredient into another (MERGE_CONCEPTS). */
+  onMerge?: MergeIngredient;
+  onPreviewMerge?: PreviewDecision;
   /** Checks a new alternate name against every food\'s names. */
   onCheckName?: CheckIngredientName;
   onSearch: SearchIngredients;
@@ -57,6 +63,9 @@ export function IngredientsPageContent({
   categoryOptions,
   onSave,
   onCreate,
+  onDelete,
+  onMerge,
+  onPreviewMerge,
   onCheckName,
   onSearch,
 }: IngredientsPageContentProps): ReactNode {
@@ -78,6 +87,19 @@ export function IngredientsPageContent({
         onSave={onSave}
         onSearch={onSearch}
         onCheckName={onCheckName}
+        onDelete={onDelete}
+        onMerge={onMerge}
+        onPreviewMerge={onPreviewMerge}
+        onCreateOption={async (name) => {
+          const result = await onCreate({ name, plural: null });
+          if (!result.success || !result.data?.id)
+            throw new Error(
+              result.success
+                ? "Could not add that ingredient"
+                : result.message
+            );
+          return { id: result.data.id, name };
+        }}
         onSaved={({ nextId, advanced }) => {
           if (!advanced) return;
           push(
@@ -86,6 +108,8 @@ export function IngredientsPageContent({
               : buildHref(INGREDIENTS_PATH, params)
           );
         }}
+        onDeleted={() => push(buildHref(INGREDIENTS_PATH, params))}
+        onMerged={(survivorId) => push(getIngredientHref(survivorId))}
       />
     </section>
   ) : null;
@@ -140,7 +164,7 @@ export function IngredientsPageContent({
               label={
                 view === "unreviewed"
                   ? "Every ingredient has been reviewed."
-                  : "No approved ingredients yet. Add one, or approve proposed foods under Needs review."
+                  : "No approved ingredients yet."
               }
               icon={<Carrot />}
             />

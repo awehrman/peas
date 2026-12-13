@@ -1,4 +1,4 @@
-/** Who may curate food knowledge: the Knowledge section (review queue, concepts, lexicon, health) and correcting mentions on notes. Open to every signed-in user for now; return `viewer.isAdmin` to restrict it again, together with `canCurateKnowledge` in packages/api/src/context.ts. */
-export function canCurateKnowledge(_viewer: { isAdmin: boolean }): boolean {
-  return true;
+/** Who may curate food knowledge: Knowledge section + teaching from notes. Keep in sync with packages/api/src/context.ts. */
+export function canCurateKnowledge(viewer: { isAdmin: boolean }): boolean {
+  return viewer.isAdmin;
 }

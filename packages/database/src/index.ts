@@ -9,6 +9,8 @@ export * from "./repository/import-review.js";
 export * from "./repository/dashboard";
 export * from "./repository/instruction";
 export * from "./repository/note";
+export * from "./repository/note-editing.js";
+export * from "./repository/note-components.js";
 export * from "./repository/ontology/index.js";
 export * from "./repository/queueJob";
 export * from "./repository/recipe";
@@ -41,3 +43,7 @@ export {
   type StarterFoodsSeed,
   type StarterFoodsSummary,
 } from "./seed/starter-foods.js";
+export {
+  seedMeasureUnits,
+  type MeasureUnitsSeedSummary,
+} from "./seed/measure-units.js";

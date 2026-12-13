@@ -66,6 +66,12 @@ describe("computeTargetKey", () => {
     expect(computeTargetKey({ role: "INSTRUCTION", valueKey: "divided" })).toBe(
       "instruction:divided"
     );
+    expect(computeTargetKey({ role: "COMMENT", valueKey: "comment" })).toBe(
+      "comment:comment"
+    );
+    expect(computeTargetKey({ role: "FOOD_PART", valueKey: "zest" })).toBe(
+      "food_part:zest"
+    );
   });
 
   it("rejects a role without its target", () => {

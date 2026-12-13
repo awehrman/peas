@@ -1,22 +1,6 @@
 import type { MutationAction } from "../shared";
 import type { ConceptRef } from "../teach/types";
 
-export interface ConceptSummary {
-  id: string;
-  slug: string;
-  canonicalName: string;
-  status: ConceptRef["status"];
-  entryCount: number;
-  mentionCount: number;
-}
-
-export interface ConceptsPageData {
-  items: ConceptSummary[];
-  total: number;
-  page: number;
-  pageSize: number;
-}
-
 export interface ConceptEntry {
   id: string;
   text: string;

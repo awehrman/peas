@@ -287,10 +287,10 @@ describe("ConceptCard", () => {
     );
 
     fireEvent.click(
-      within(form).getByRole("button", { name: "Add a broader concept" })
+      within(form).getByRole("button", { name: "Add a broader ingredient" })
     );
     fireEvent.change(
-      within(form).getByRole("combobox", { name: "Broader concept" }),
+      within(form).getByRole("combobox", { name: "Broader ingredient" }),
       { target: { value: "poul" } }
     );
     fireEvent.mouseDown(

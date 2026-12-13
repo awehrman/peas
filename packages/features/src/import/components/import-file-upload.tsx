@@ -1,4 +1,3 @@
-"use client";
 
 import { FileDropZone, cn } from "@peas/components";
 

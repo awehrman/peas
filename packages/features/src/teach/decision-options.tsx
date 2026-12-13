@@ -1,4 +1,3 @@
-"use client";
 
 import { ConceptPicker } from "./concept-picker";
 import type {
@@ -33,6 +32,10 @@ const RELATIONSHIP_LABELS: Record<RelationshipType, string> = {
 interface OptionState {
   concept: ConceptRef | null;
   text: string;
+  /** Create a related food in the same CREATE_CONCEPT (when the parent does not exist yet). */
+  relatedText: string;
+  /** Typed-but-uncommitted related-food name from ConceptPicker. */
+  relatedDraft: string;
   choice: string;
   relationshipType: RelationshipType | "";
   conceptIds: string[];
@@ -55,10 +58,22 @@ export interface DecisionOption {
 const EMPTY_STATE: OptionState = {
   concept: null,
   text: "",
+  relatedText: "",
+  relatedDraft: "",
   choice: "",
   relationshipType: "",
   conceptIds: [],
 };
+
+function relatedFoodName(state: OptionState): string {
+  return state.relatedText.trim() || state.relatedDraft.trim();
+}
+
+function canBuildCreateConcept(state: OptionState): boolean {
+  if (!state.text.trim()) return false;
+  if (!state.relationshipType) return true;
+  return Boolean(state.concept || relatedFoodName(state));
+}
 
 function SelectField({
   label,
@@ -152,6 +167,27 @@ function rejectOption(): DecisionOption {
   };
 }
 
+function createRelationships(
+  state: OptionState
+): Extract<DecisionPayload, { type: "CREATE_CONCEPT" }>["relationships"] {
+  if (!state.relationshipType) return [];
+  if (state.concept)
+    return [
+      {
+        targetConceptId: state.concept.id,
+        relationshipType: state.relationshipType,
+      },
+    ];
+  const related = relatedFoodName(state);
+  if (!related) return [];
+  return [
+    {
+      relationshipType: state.relationshipType,
+      createTarget: { canonicalName: related },
+    },
+  ];
+}
+
 function relationshipFields(onSearch: SearchConcepts, label: string) {
   return function RelationshipFields({ state, update }: FieldProps): ReactNode {
     return (
@@ -167,15 +203,44 @@ function relationshipFields(onSearch: SearchConcepts, label: string) {
             })),
           ]}
           onChange={(value) =>
-            update({ relationshipType: value as RelationshipType | "" })
+            update({
+              relationshipType: value as RelationshipType | "",
+              ...(value
+                ? {}
+                : { concept: null, relatedText: "", relatedDraft: "" }),
+            })
           }
         />
         {state.relationshipType ? (
           <ConceptPicker
-            label="Related concept"
+            label="Related ingredient"
             value={state.concept}
-            onChange={(concept) => update({ concept })}
+            onChange={(concept) =>
+              update({
+                concept,
+                relatedText: concept ? "" : state.relatedText,
+                relatedDraft: concept ? "" : state.relatedDraft,
+              })
+            }
             onSearch={onSearch}
+            allowCreate
+            createName={state.relatedText || null}
+            onCreateNameChange={(name) =>
+              update({
+                relatedText: name ?? "",
+                relatedDraft: "",
+                concept: name ? null : state.concept,
+              })
+            }
+            onDraftNameChange={(name) =>
+              update({
+                relatedDraft: name,
+                concept: name ? null : state.concept,
+              })
+            }
+            createOptionLabel={(name) =>
+              `Create “${name}” as related ingredient`
+            }
           />
         ) : null}
       </div>
@@ -185,11 +250,14 @@ function relationshipFields(onSearch: SearchConcepts, label: string) {
 
 /**
  * The choices a discovery offers (Phase 4f), each building a DecisionPayload. Values are prefilled from the discovery so the common answer is one keypress away.
+ *
+ * @param exampleMentionId - First example mention (used when RESOLUTION_REVIEW.payload.mentionId is still null).
  */
 export function decisionOptionsFor(
   discovery: TeachDiscovery,
   vocabulary: TeachVocabulary,
-  onSearch: SearchConcepts
+  onSearch: SearchConcepts,
+  exampleMentionId: string | null = null
 ): DecisionOption[] {
   const payload = discovery.payload as DiscoveryPayload;
   const conceptById = new Map(
@@ -205,7 +273,7 @@ export function decisionOptionsFor(
       return [
         {
           key: "create",
-          label: `Create a new concept "${payload.phrase}"`,
+          label: `Create a new ingredient "${payload.phrase}"`,
           hint: suggested
             ? `Suggested: made from ${suggested.canonicalName}`
             : undefined,
@@ -217,7 +285,7 @@ export function decisionOptionsFor(
           fields: ({ state, update }) => (
             <div className="flex flex-col gap-2">
               <TextField
-                label="Concept name"
+                label="Ingredient name"
                 value={state.text}
                 onChange={(text) => update({ text })}
               />
@@ -225,29 +293,21 @@ export function decisionOptionsFor(
             </div>
           ),
           build: (state) =>
-            state.text.trim()
+            canBuildCreateConcept(state)
               ? {
                   type: "CREATE_CONCEPT",
                   canonicalName: state.text.trim(),
                   phrase: payload.phrase,
-                  relationships:
-                    state.relationshipType && state.concept
-                      ? [
-                          {
-                            targetConceptId: state.concept.id,
-                            relationshipType: state.relationshipType,
-                          },
-                        ]
-                      : [],
+                  relationships: createRelationships(state),
                 }
               : null,
         },
         {
           key: "map",
-          label: `"${payload.phrase}" is another name for an existing concept`,
+          label: `"${payload.phrase}" is another name for an existing ingredient`,
           fields: ({ state, update }) => (
             <ConceptPicker
-              label="Existing concept"
+              label="Existing ingredient"
               value={state.concept}
               onChange={(concept) => update({ concept })}
               onSearch={onSearch}
@@ -418,8 +478,8 @@ export function decisionOptionsFor(
           options[role] ? [options[role] as DecisionOption] : []
         ),
         {
-          key: "ignore",
-          label: `Ignore "${token}" (it carries no meaning)`,
+          key: "comment",
+          label: `Comment "${token}" (aside; leave out of reading)`,
           build: () => ({ type: "IGNORE_TOKEN", token }),
         },
         rejectOption(),
@@ -461,7 +521,7 @@ export function decisionOptionsFor(
         {
           key: "attribute",
           label: `${headName} with ${discovery.entries.map((entry) => entry.targetLabel).join(", ") || modifierText}`,
-          hint: `"${payload.phrase}" is not its own food`,
+          hint: `"${payload.phrase}" is not its own ingredient`,
           build: () =>
             attributeValueIds.length > 0
               ? {
@@ -475,7 +535,7 @@ export function decisionOptionsFor(
         },
         {
           key: "concept",
-          label: `A new concept "${payload.phrase}"`,
+          label: `A new ingredient "${payload.phrase}"`,
           hint: `A kind of ${headName}, like whole milk`,
           initial: {
             text: payload.phrase,
@@ -485,7 +545,7 @@ export function decisionOptionsFor(
           fields: ({ state, update }) => (
             <div className="flex flex-col gap-2">
               <TextField
-                label="Concept name"
+                label="Ingredient name"
                 value={state.text}
                 onChange={(text) => update({ text })}
               />
@@ -493,20 +553,12 @@ export function decisionOptionsFor(
             </div>
           ),
           build: (state) =>
-            state.text.trim()
+            canBuildCreateConcept(state)
               ? {
                   type: "CREATE_CONCEPT",
                   canonicalName: state.text.trim(),
                   phrase: payload.phrase,
-                  relationships:
-                    state.relationshipType && state.concept
-                      ? [
-                          {
-                            targetConceptId: state.concept.id,
-                            relationshipType: state.relationshipType,
-                          },
-                        ]
-                      : [],
+                  relationships: createRelationships(state),
                   attributeValueIds,
                 }
               : null,
@@ -558,10 +610,10 @@ export function decisionOptionsFor(
     case "RELATIONSHIP_SUGGESTION": {
       const source =
         conceptById.get(payload.sourceConceptId)?.canonicalName ??
-        "this concept";
+        "this ingredient";
       const target =
         conceptById.get(payload.targetConceptId)?.canonicalName ??
-        "that concept";
+        "that ingredient";
       return [
         {
           key: "accept",
@@ -591,8 +643,145 @@ export function decisionOptionsFor(
       ];
     }
 
+    case "RESOLUTION_REVIEW": {
+      const mentionId = payload.mentionId ?? exampleMentionId;
+      const head = payload.conceptId
+        ? conceptById.get(payload.conceptId)
+        : undefined;
+      const headName = head?.canonicalName ?? payload.phrase;
+      const options: DecisionOption[] = [];
+      const danglingDegrees = payload.danglingDegrees ?? [];
+      const danglingDegreeTexts = new Set(
+        danglingDegrees.map((fix) => fix.degree.toLowerCase())
+      );
+
+      for (const fix of danglingDegrees) {
+        const prepKey = fix.neighbor
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, "_")
+          .replace(/^_|_$/g, "");
+        const existingPrep =
+          vocabulary.preparations.find(
+            (preparation) =>
+              preparation.key === prepKey ||
+              preparation.label.toLowerCase() === fix.neighbor.toLowerCase()
+          ) ?? null;
+        options.push({
+          key: `degree-prep-${fix.degree}-${fix.neighbor}`,
+          label: `Treat “${fix.neighbor}” as a preparation so “${fix.degree}” can modify it`,
+          hint: `Fixes dangling degree “${fix.degree}” (keeps “${fix.neighbor}” as an attribute too when it already is one)`,
+          initial: { choice: existingPrep?.id ?? "" },
+          fields: existingPrep
+            ? undefined
+            : ({ state, update }) => (
+                <TextField
+                  label="Preparation key"
+                  value={state.choice || prepKey}
+                  onChange={(choice) => update({ choice })}
+                />
+              ),
+          build: (state) =>
+            existingPrep
+              ? {
+                  type: "CLASSIFY_MODIFIER",
+                  token: fix.neighbor,
+                  role: "PREPARATION",
+                  preparationId: existingPrep.id,
+                }
+              : {
+                  type: "CLASSIFY_MODIFIER",
+                  token: fix.neighbor,
+                  role: "PREPARATION",
+                  newPreparation: {
+                    key: (state.choice || prepKey).trim() || prepKey,
+                    label: fix.neighbor.toLowerCase(),
+                  },
+                },
+        });
+      }
+
+      if (mentionId && payload.conceptId) {
+        options.push({
+          key: "accept",
+          label: `Accept “${headName}” for this line`,
+          hint:
+            danglingDegrees.length > 0
+              ? `Does not fix dangling ${danglingDegrees.map((fix) => `“${fix.degree}”`).join(", ")}`
+              : payload.unresolved.length > 0
+                ? `Leaves aside: ${payload.unresolved.join(", ")}`
+                : payload.reasons[0],
+          build: () => ({
+            type: "CORRECT_MENTION",
+            mentionId,
+            conceptId: payload.conceptId,
+            attributeValueIds: [],
+          }),
+        });
+      }
+      if (mentionId) {
+        options.push({
+          key: "assign",
+          label: "Assign a different ingredient",
+          initial: { concept: head ?? null },
+          fields: ({ state, update }) => (
+            <ConceptPicker
+              label="Ingredient"
+              value={state.concept}
+              onChange={(concept) => update({ concept })}
+              onSearch={onSearch}
+            />
+          ),
+          build: (state) =>
+            state.concept
+              ? {
+                  type: "CORRECT_MENTION",
+                  mentionId,
+                  conceptId: state.concept.id,
+                  attributeValueIds: [],
+                }
+              : null,
+        });
+      }
+      for (const leftover of payload.unresolved) {
+        // Degrees already in the lexicon that failed to attach — don't offer ignore/instruction.
+        if (danglingDegreeTexts.has(leftover.toLowerCase())) continue;
+        options.push({
+          key: `ignore-${leftover}`,
+          label: `Ignore “${leftover}” (aside / instruction)`,
+          build: () => ({ type: "IGNORE_TOKEN", token: leftover }),
+        });
+        options.push({
+          key: `instruction-${leftover}`,
+          label: `“${leftover}” is an instruction`,
+          initial: {
+            choice: vocabulary.instructionKeys[0] ?? leftover.toLowerCase(),
+          },
+          fields: ({ state, update }) => (
+            <TextField
+              label="Instruction key"
+              value={state.choice}
+              onChange={(choice) => update({ choice })}
+              suggestions={vocabulary.instructionKeys}
+            />
+          ),
+          build: (state) =>
+            state.choice.trim()
+              ? {
+                  type: "CLASSIFY_MODIFIER",
+                  token: leftover,
+                  role: "INSTRUCTION",
+                  valueKey: state.choice.trim(),
+                }
+              : null,
+        });
+      }
+      options.push(rejectOption());
+      return options;
+    }
+
     case "STRUCTURAL_PATTERN":
     case "VERIFIED_DRIFT":
+    case "GRAMMAR_REVIEW":
       return [rejectOption()];
   }
 }

@@ -117,7 +117,7 @@ describe.skipIf(!hasTestDatabase)("Teach Peas resolvers (integration)", () => {
     });
     expect(created.data?.applyDecision).toMatchObject({
       success: true,
-      summary: "Taught: new concept powdered sugar",
+      summary: "Taught: new ingredient powdered sugar",
     });
     expect(created.data?.applyDecision.effect.invalidatedDomains).toEqual([
       "NOTE_DETAIL",

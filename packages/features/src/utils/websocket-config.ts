@@ -3,18 +3,10 @@
  * Provides a centralized way to configure WebSocket URLs across the frontend
  */
 
+import { getWebSocketUrlFromEnv } from "./public-env";
+
 export function getWebSocketUrl(): string {
-  // Check for environment variable in Next.js
-  if (process.env.NEXT_PUBLIC_WEBSOCKET_URL) {
-    return process.env.NEXT_PUBLIC_WEBSOCKET_URL;
-  }
-
-  // Construct from host and port if available
-  const host = process.env.NEXT_PUBLIC_WEBSOCKET_HOST || "localhost";
-  const port = process.env.NEXT_PUBLIC_WEBSOCKET_PORT || "8080";
-  const protocol = process.env.NODE_ENV === "production" ? "wss" : "ws";
-
-  return `${protocol}://${host}:${port}`;
+  return getWebSocketUrlFromEnv();
 }
 
 /**

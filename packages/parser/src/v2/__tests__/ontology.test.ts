@@ -256,6 +256,51 @@ describe("knowledge payload schemas", () => {
         valueKey: "rough",
       }).success
     ).toBe(false);
+    expect(
+      DecisionPayloadSchema.safeParse({
+        type: "CLASSIFY_MODIFIER",
+        token: "smoky",
+        role: "ATTRIBUTE",
+        newAttribute: {
+          definitionId: randomUUID(),
+          key: "smoky",
+          label: "Smoky",
+        },
+      }).success
+    ).toBe(true);
+    expect(
+      DecisionPayloadSchema.safeParse({
+        type: "CLASSIFY_MODIFIER",
+        token: "jarred",
+        role: "ATTRIBUTE",
+        newAttribute: {
+          newDefinition: { key: "packaging", name: "Packaging" },
+          key: "jarred",
+          label: "Jarred",
+        },
+      }).success
+    ).toBe(true);
+    expect(
+      DecisionPayloadSchema.safeParse({
+        type: "CLASSIFY_MODIFIER",
+        token: "jarred",
+        role: "ATTRIBUTE",
+        newAttribute: {
+          definitionId: randomUUID(),
+          newDefinition: { key: "packaging", name: "Packaging" },
+          key: "jarred",
+          label: "Jarred",
+        },
+      }).success
+    ).toBe(false);
+    expect(
+      DecisionPayloadSchema.safeParse({
+        type: "CLASSIFY_MODIFIER",
+        token: "spatchcocked",
+        role: "PREPARATION",
+        newPreparation: { key: "spatchcock", label: "Spatchcocked" },
+      }).success
+    ).toBe(true);
   });
 
   it("requires an EDIT_ENTRY target that matches its role", () => {

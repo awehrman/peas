@@ -17,6 +17,8 @@ export const DISCOVERY_TYPES = [
   "RELATIONSHIP_SUGGESTION",
   "STRUCTURAL_PATTERN",
   "VERIFIED_DRIFT",
+  "GRAMMAR_REVIEW",
+  "RESOLUTION_REVIEW",
 ] as const;
 export type DiscoveryType = (typeof DISCOVERY_TYPES)[number];
 
@@ -29,6 +31,8 @@ export const DECISION_TYPES = [
   "ADD_RELATIONSHIP",
   "MARK_AMBIGUOUS",
   "IGNORE_TOKEN",
+  "FLAG_GRAMMAR_REVIEW",
+  "RETIRE_ENTRY",
   "REJECT",
   "MERGE_CONCEPTS",
   "CORRECT_MENTION",
@@ -64,6 +68,8 @@ const adjacentHead = z.object({
  * @example RELATIONSHIP_SUGGESTION  { type: "RELATIONSHIP_SUGGESTION", sourceConceptId: <scallion>, targetConceptId: <onion>, relationshipType: "IS_A", evidence: "shares head token 'onion'" }
  * @example STRUCTURAL_PATTERN       { type: "STRUCTURAL_PATTERN", signature: "W U W", example: "small handful coriander, chopped", reason: "QUANTITY_IN_PHRASE", parserVersion: "2.0.0" }
  * @example VERIFIED_DRIFT           { type: "VERIFIED_DRIFT", mentionId: <m>, verifiedConceptId: <scallion>, proposedConceptId: <onion>, parserVersion: "2.0.0", lexiconRevision: 42 }
+ * @example GRAMMAR_REVIEW           { type: "GRAMMAR_REVIEW", phrase: "may substitute currant jelly", example: "(may substitute currant, blackberry, or wild dewberry jelly)" }
+ * @example RESOLUTION_REVIEW        { type: "RESOLUTION_REVIEW", phrase: "black pepper", conceptId: <pepper>, mentionId: <m>, reasons: ["dangling_degree:freshly"], unresolved: ["freshly"], danglingDegrees: [{ degree: "freshly", neighbor: "ground" }] }
  */
 /** Set to "exploratory" on discoveries first found by an exploratory sweep; imports leave it out. */
 const discoverySource = {
@@ -139,6 +145,41 @@ export const DiscoveryPayloadSchema = z.discriminatedUnion("type", [
     parserVersion: z.string().min(1),
     lexiconRevision: z.number().int().nonnegative(),
   }),
+  z.object({
+    type: z.literal("GRAMMAR_REVIEW"),
+    ...discoverySource,
+    phrase,
+    /** Optional fuller line or span for the queue card. */
+    example: z.string().min(1).optional(),
+  }),
+  z.object({
+    type: z.literal("RESOLUTION_REVIEW"),
+    ...discoverySource,
+    /** Food head / line phrase for the queue card title. */
+    phrase,
+    /** Top candidate concept when one exists. */
+    conceptId: z.uuid().nullable(),
+    /**
+     * Representative mention for CORRECT_MENTION. Filled when evidence is stored (discover emits null; backfill sets it).
+     */
+    mentionId: z.uuid().nullable(),
+    /** Top candidate reasons (alternative:or, dangling_degree, …). */
+    reasons: z.array(z.string().min(1)),
+    /** Leftover unresolved texts on the mention. */
+    unresolved: z.array(z.string().min(1)),
+    /**
+     * Degrees that could not attach, with the next word that should become a preparation
+     * ("freshly" + "ground") so Teach can offer the right fix.
+     */
+    danglingDegrees: z
+      .array(
+        z.object({
+          degree: phrase,
+          neighbor: phrase,
+        })
+      )
+      .optional(),
+  }),
 ]);
 
 /**
@@ -148,8 +189,10 @@ export const DiscoveryPayloadSchema = z.discriminatedUnion("type", [
  * @example EDIT_CONCEPT           { type: "EDIT_CONCEPT", conceptId: <scallion>, canonicalName: "green onion", addNames: [{ text: "green onions", kind: "PLURAL" }], retireEntryIds: [<"scalion" typo>], addRelationships: [{ targetConceptId: <onion>, relationshipType: "IS_A" }] }
  * @example MAP_TO_CONCEPT         { type: "MAP_TO_CONCEPT", phrase: "pepper", conceptId: <black pepper>, kind: "ALIAS", exclusive: true } // "pepper" now only means black pepper
  * @example CREATE_CONCEPT         { type: "CREATE_CONCEPT", canonicalName: "smoked paprika", phrase: "smoked paprika", relationships: [{ targetConceptId: <paprika>, relationshipType: "IS_A" }] }
+ * @example CREATE_CONCEPT         { type: "CREATE_CONCEPT", canonicalName: "venison backstrap", phrase: "venison backstrap", relationships: [{ createTarget: { canonicalName: "venison" }, relationshipType: "PART_OF" }] } // both foods land in needs review
  * @example CONCEPT_PLUS_ATTRIBUTE { type: "CONCEPT_PLUS_ATTRIBUTE", phrase: "whole milk", modifierText: "whole", conceptId: <milk>, attributeValueIds: [<fat_content=whole>] }
  * @example CLASSIFY_MODIFIER      { type: "CLASSIFY_MODIFIER", token: "roughly", role: "DEGREE", valueKey: "rough" }
+ * @example CLASSIFY_MODIFIER      { type: "CLASSIFY_MODIFIER", token: "zest", role: "FOOD_PART", valueKey: "zest" }
  * @example CLASSIFY_MODIFIER      { type: "CLASSIFY_MODIFIER", token: "fresh", role: "ATTRIBUTE", attributeValueId: <freshness=fresh>, applicableConceptIds: [<spinach>] }
  * @example ADD_ATTRIBUTE_VALUE    { type: "ADD_ATTRIBUTE_VALUE", definitionId: <color>, key: "purple", label: "Purple" }
  * @example ADD_RELATIONSHIP       { type: "ADD_RELATIONSHIP", sourceConceptId: <buttermilk>, targetConceptId: <milk>, relationshipType: "DERIVED_FROM" }
@@ -171,18 +214,50 @@ export const DecisionPayloadSchema = z.discriminatedUnion("type", [
     /** Deprecate every other FOOD entry for the phrase, so it stops being ambiguous. */
     exclusive: z.boolean().optional(),
   }),
-  z.object({
-    type: z.literal("CREATE_CONCEPT"),
-    canonicalName: phrase,
-    phrase,
-    relationships: z.array(
-      z.object({ targetConceptId: z.uuid(), relationshipType })
+  z
+    .object({
+      type: z.literal("CREATE_CONCEPT"),
+      canonicalName: phrase,
+      phrase,
+      relationships: z.array(
+        z
+          .object({
+            relationshipType,
+            /** Existing related food. */
+            targetConceptId: z.uuid().optional(),
+            /** Create the related food in the same decision (also PROPOSED). */
+            createTarget: z.object({ canonicalName: phrase }).optional(),
+          })
+          .refine(
+            (row) =>
+              Boolean(row.targetConceptId) !== Boolean(row.createTarget),
+            {
+              message:
+                "Each relationship needs either targetConceptId or createTarget",
+            }
+          )
+      ),
+      /**
+       * Plural spelling when the source phrase was already plural (e.g. canonicalName "venison chop", plural "venison chops"). Omit or null for no plural entry — never invent one from a singular name.
+       */
+      plural: phrase.nullable().optional(),
+      /** Characterizing attributes stored on the concept (whole milk: fat_content=whole). */
+      attributeValueIds: z.array(z.uuid()).optional(),
+      /** When teaching from a note line, settle that mention onto the new concept. */
+      mentionId: z.uuid().optional(),
+    })
+    .refine(
+      (payload) =>
+        !payload.relationships.some(
+          (row) =>
+            row.createTarget &&
+            row.createTarget.canonicalName.trim().toLowerCase() ===
+              payload.canonicalName.trim().toLowerCase()
+        ),
+      {
+        message: "The related food must be a different name from the new concept",
+      }
     ),
-    /** Defaults to a generated English plural of `phrase`. */
-    plural: phrase.optional(),
-    /** Characterizing attributes stored on the concept (whole milk: fat_content=whole). */
-    attributeValueIds: z.array(z.uuid()).optional(),
-  }),
   z.object({
     type: z.literal("CONCEPT_PLUS_ATTRIBUTE"),
     phrase,
@@ -201,20 +276,62 @@ export const DecisionPayloadSchema = z.discriminatedUnion("type", [
       valueKey: z.string().min(1).optional(),
       /** For ATTRIBUTE: concepts the value's dimension applies to (adds applicability rows). */
       applicableConceptIds: z.array(z.uuid()).optional(),
+      /** Create this attribute value (and optionally its dimension), then classify the token against it. */
+      newAttribute: z
+        .object({
+          definitionId: z.uuid().optional(),
+          /** When set, create this dimension first (mutually exclusive with definitionId). */
+          newDefinition: z
+            .object({
+              key: z
+                .string()
+                .regex(/^[a-z][a-z0-9_]*$/, "Use a lowercase snake_case key"),
+              name: phrase,
+            })
+            .optional(),
+          key: z
+            .string()
+            .regex(/^[a-z][a-z0-9_]*$/, "Use a lowercase snake_case key"),
+          label: phrase,
+        })
+        .refine(
+          (value) =>
+            (value.definitionId !== undefined) !==
+            (value.newDefinition !== undefined),
+          {
+            message: "Provide either definitionId or newDefinition",
+          }
+        )
+        .optional(),
+      /** Create this preparation, then classify the token against it. */
+      newPreparation: z
+        .object({
+          key: z
+            .string()
+            .regex(/^[a-z][a-z0-9_]*$/, "Use a lowercase snake_case key"),
+          label: phrase,
+        })
+        .optional(),
     })
     .refine(
       (payload) =>
         (payload.role === "ATTRIBUTE" &&
-          payload.attributeValueId !== undefined) ||
+          (payload.attributeValueId !== undefined ||
+            payload.newAttribute !== undefined)) ||
         (payload.role === "PREPARATION" &&
-          payload.preparationId !== undefined) ||
-        (["DEGREE", "MEASUREMENT_MODIFIER", "INSTRUCTION"].includes(
-          payload.role
-        ) &&
+          (payload.preparationId !== undefined ||
+            payload.newPreparation !== undefined)) ||
+        ([
+          "DEGREE",
+          "MEASUREMENT_MODIFIER",
+          "INSTRUCTION",
+          "COMMENT",
+          "FOOD_PART",
+        ].includes(payload.role) &&
           payload.valueKey !== undefined),
       {
         message:
-          "The target must match the role (attributeValueId, preparationId, or valueKey)",
+          "The target must match the role (existing id, newAttribute/newPreparation, or valueKey)",
       }
     ),
   z.object({
@@ -241,7 +358,26 @@ export const DecisionPayloadSchema = z.discriminatedUnion("type", [
     phrase,
     entryIds: z.array(z.uuid()).min(2),
   }),
-  z.object({ type: z.literal("IGNORE_TOKEN"), token: phrase }),
+  z.object({
+    type: z.literal("IGNORE_TOKEN"),
+    token: phrase,
+    /** Open a non-blocking GRAMMAR_REVIEW discovery for later advanced parsing. */
+    flagForGrammarReview: z.boolean().optional(),
+  }),
+  /** Queue a whole line (or phrase) for grammar review without changing the parse. */
+  z.object({
+    type: z.literal("FLAG_GRAMMAR_REVIEW"),
+    phrase,
+    /** Optional fuller example text for the Teach card. */
+    example: z.string().min(1).optional(),
+    /** Parsed ingredient line id — used as the discovery key and for evidence. */
+    lineId: z.uuid().optional(),
+  }),
+  /** Retire a lexicon entry so it stops matching on future parses. */
+  z.object({
+    type: z.literal("RETIRE_ENTRY"),
+    entryId: z.uuid(),
+  }),
   z.object({ type: z.literal("REJECT"), reason: phrase }),
   z
     .object({
@@ -260,7 +396,7 @@ export const DecisionPayloadSchema = z.discriminatedUnion("type", [
     /** Also teach the phrase as an ALIAS of `conceptId` ("teach from correction"). */
     teachPhrase: phrase.optional(),
   }),
-  /** Promotes a PROPOSED concept to VERIFIED and activates its PROPOSED FOOD entries, so conservative imports start resolving to it. */
+  /** Promotes a PROPOSED concept to VERIFIED. FOOD names are already ACTIVE at create time; leftover PROPOSED FOOD entries are activated as a safety net for older rows. */
   z.object({ type: z.literal("APPROVE_CONCEPT"), conceptId: z.uuid() }),
   /** The ingredient card's lexicon changes as one decision: rename, names added, re-kinded, or retired, and parents added or retired. Relationships are named by target and type (the source is the concept). */
   z.object({
@@ -303,9 +439,13 @@ export const DecisionPayloadSchema = z.discriminatedUnion("type", [
           payload.attributeValueId !== undefined) ||
         (payload.role === "PREPARATION" &&
           payload.preparationId !== undefined) ||
-        (["DEGREE", "MEASUREMENT_MODIFIER", "INSTRUCTION"].includes(
-          payload.role
-        ) &&
+        ([
+          "DEGREE",
+          "MEASUREMENT_MODIFIER",
+          "INSTRUCTION",
+          "COMMENT",
+          "FOOD_PART",
+        ].includes(payload.role) &&
           payload.valueKey !== undefined),
       {
         message:

@@ -19,6 +19,13 @@ export {
 } from "./features.js";
 export { MIN_KIND_SCORE, SIGNAL_WEIGHTS, featureSignals } from "./score.js";
 export {
+  SIGNAL_DESCRIPTIONS,
+  type StructureImporterRule,
+  type StructureSignalCatalogEntry,
+  type StructureSignalCatalogGroup,
+  structureSignalCatalog,
+} from "./catalog.js";
+export {
   type BlockClassification,
   FINDING_MARGIN,
   SETTLED_LEAD,

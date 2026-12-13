@@ -12,7 +12,6 @@ import { describe, expect, it, vi } from "vitest";
 import { AppNavigationProvider } from "../../app-navigation";
 import type { ConceptRef } from "../../teach/types";
 import { ConceptDetailPageContent } from "../concept-detail";
-import { ConceptsPageContent } from "../concept-list";
 import type { ConceptDetail } from "../types";
 
 const CHICKEN: ConceptRef = {
@@ -240,8 +239,8 @@ describe("ConceptDetailPageContent", () => {
     expect(screen.getByText("made from other ingredients")).toBeInTheDocument();
     for (const empty of [
       "No entries.",
-      "No broader concepts yet.",
-      "No narrower concepts yet.",
+      "No broader ingredients yet.",
+      "No narrower ingredients yet.",
       "No characterizing attributes.",
       "No classifications.",
       "No tags.",
@@ -253,68 +252,5 @@ describe("ConceptDetailPageContent", () => {
     expect(
       screen.queryByRole("heading", { name: "Decisions" })
     ).not.toBeInTheDocument();
-  });
-});
-
-describe("ConceptsPageContent", () => {
-  it("lists concepts with counts, searches, and pages", () => {
-    const push = vi.fn();
-    render(
-      withNavigation(
-        <ConceptsPageContent
-          query="thigh"
-          data={{
-            items: [
-              {
-                id: THIGH.id,
-                slug: "chicken-thigh",
-                canonicalName: "chicken thigh",
-                status: "VERIFIED",
-                entryCount: 2,
-                mentionCount: 1,
-              },
-              {
-                id: BONELESS.id,
-                slug: "boneless",
-                canonicalName: "boneless thigh",
-                status: "PROPOSED",
-                entryCount: 1,
-                mentionCount: 3,
-              },
-            ],
-            total: 120,
-            page: 1,
-            pageSize: 50,
-          }}
-        />,
-        push
-      )
-    );
-    expect(
-      screen.getByText("120 concepts matching “thigh”")
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("link", { name: /chicken thigh/ })
-    ).toHaveTextContent("2 names · 1 mention");
-    expect(
-      screen.getByRole("link", { name: /boneless thigh/ })
-    ).toHaveTextContent("proposed1 name · 3 mentions");
-    fireEvent.change(
-      screen.getByRole("searchbox", { name: "Search concepts" }),
-      { target: { value: "sugar" } }
-    );
-    fireEvent.submit(screen.getByRole("search"));
-    expect(push).toHaveBeenCalledWith("/concepts?query=sugar");
-  });
-
-  it("says when nothing matches", () => {
-    render(
-      withNavigation(
-        <ConceptsPageContent
-          data={{ items: [], total: 0, page: 1, pageSize: 50 }}
-        />
-      )
-    );
-    expect(screen.getByText("No concepts found.")).toBeInTheDocument();
   });
 });

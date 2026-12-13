@@ -1,4 +1,3 @@
-"use client";
 
 import type { ReactNode } from "react";
 
@@ -76,7 +75,7 @@ export function LexiconEntryPageContent({
   return (
     <article className="flex max-w-5xl flex-col gap-6">
       <AppLink
-        href="/lexicon"
+        href="/teach/lexicon"
         className="inline-flex items-center gap-1 text-sm text-greyscale-600 hover:underline"
       >
         <ArrowLeft className="h-4 w-4" aria-hidden="true" />
@@ -92,7 +91,7 @@ export function LexiconEntryPageContent({
             {entry.kind ? ` (${lower(entry.kind)})` : ""} meaning{" "}
             {entry.conceptId ? (
               <AppLink
-                href={`/concepts/${entry.conceptId}`}
+                href={`/ingredients?id=${encodeURIComponent(entry.conceptId)}`}
                 className="text-primary underline underline-offset-2"
               >
                 {entry.targetLabel}

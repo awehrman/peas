@@ -1,5 +1,17 @@
-import { addAttributeValue, setApplicability } from "./attributes.js";
-import { createConcept } from "./concepts.js";
+import {
+  addAttributeDefinition,
+  addAttributeValue,
+  setApplicability,
+} from "./attributes.js";
+import {
+  shareManualTagsAndCategories,
+} from "./concept-editing.js";
+import {
+  assertCanonicalNameAvailable,
+  createConcept,
+} from "./concepts.js";
+import { processLines } from "./backfill.js";
+import { markMentionVerified } from "./mentions.js";
 import {
   type DbClient,
   OntologyError,
@@ -8,10 +20,11 @@ import {
   toJson,
   uuidv7,
 } from "./helpers.js";
+import { upsertDiscoveries } from "./discoveries.js";
 import { createLexiconEntries, deprecateLexiconEntries } from "./lexicon.js";
-import { markMentionVerified } from "./mentions.js";
 import { mergeConcepts, undoMerge } from "./merge.js";
 import { addRelationship } from "./relationships.js";
+import { loadResolverSnapshot } from "./resolver-context.js";
 import { bumpRevision } from "./revision.js";
 
 import {
@@ -20,10 +33,13 @@ import {
   type DecisionPayload,
   DecisionPayloadSchema,
   type SnapshotEntryInput,
+  buildResolverContext,
   createConceptEntries,
   editedEntryFor,
   entryMatchKey,
+  exclusiveRoleConflictMessage,
   foodEntriesFor,
+  isExclusiveMatchRole,
   modifierEntryFor,
   normalizeText,
 } from "@peas/parser/v2";
@@ -35,6 +51,72 @@ import type {
 } from "@prisma/client";
 
 import { prisma } from "../../client.js";
+
+type ClassifyModifier = Extract<DecisionPayload, { type: "CLASSIFY_MODIFIER" }>;
+
+/** Create new attribute/preparation rows when the payload asks for them, then return ids CLASSIFY can use. */
+async function resolveClassifyModifier(
+  context: EffectContext,
+  payload: ClassifyModifier
+): Promise<ClassifyModifier> {
+  const { tx, effects } = context;
+  if (payload.role === "ATTRIBUTE" && payload.newAttribute) {
+    const { key, label, newDefinition } = payload.newAttribute;
+    let definitionId = payload.newAttribute.definitionId;
+    if (newDefinition) {
+      const existingDefinition = await tx.attributeDefinition.findUnique({
+        where: { key: newDefinition.key },
+        select: { id: true },
+      });
+      if (existingDefinition) {
+        definitionId = existingDefinition.id;
+      } else {
+        const created = await addAttributeDefinition(tx, {
+          key: newDefinition.key,
+          name: newDefinition.name,
+        });
+        definitionId = created.id;
+        effects.created.push({
+          table: "AttributeDefinition",
+          id: definitionId,
+        });
+      }
+    }
+    if (!definitionId)
+      throw new OntologyError("Attribute classify needs a dimension");
+    const existing = await tx.attributeValue.findUnique({
+      where: { definitionId_key: { definitionId, key } },
+      select: { id: true },
+    });
+    let attributeValueId = existing?.id;
+    if (!attributeValueId) {
+      const created = await addAttributeValue(tx, { definitionId, key, label });
+      attributeValueId = created.id;
+      effects.created.push({ table: "AttributeValue", id: attributeValueId });
+    }
+    return { ...payload, attributeValueId, newAttribute: undefined };
+  }
+  if (payload.role === "PREPARATION" && payload.newPreparation) {
+    const { key, label } = payload.newPreparation;
+    const existing = await tx.preparationOperation.findUnique({
+      where: { key },
+      select: { id: true },
+    });
+    let preparationId = existing?.id;
+    if (!preparationId) {
+      preparationId = uuidv7();
+      await tx.preparationOperation.create({
+        data: { id: preparationId, key, label },
+      });
+      effects.created.push({
+        table: "PreparationOperation",
+        id: preparationId,
+      });
+    }
+    return { ...payload, preparationId, newPreparation: undefined };
+  }
+  return payload;
+}
 
 /**
  * @example
@@ -88,6 +170,9 @@ export async function applyDecisionInTransaction(
     "LexiconDecision.payload"
   );
   if (input.discoveryId) {
+    await tx.$executeRaw`
+      SELECT 1 FROM "Discovery" WHERE id = ${input.discoveryId}::uuid FOR UPDATE
+    `;
     const discovery = await tx.discovery.findUnique({
       where: { id: input.discoveryId },
       select: { status: true },
@@ -136,13 +221,37 @@ export async function applyDecisionInTransaction(
   });
 
   if (input.discoveryId) {
-    await tx.discovery.update({
-      where: { id: input.discoveryId },
+    const nextStatus = payload.type === "REJECT" ? "REJECTED" : "RESOLVED";
+    const claimed = await tx.discovery.updateMany({
+      where: {
+        id: input.discoveryId,
+        status: { notIn: ["RESOLVED", "REJECTED"] },
+      },
       data: {
-        status: payload.type === "REJECT" ? "REJECTED" : "RESOLVED",
+        status: nextStatus,
         resolvedByDecisionId: decisionId,
       },
     });
+    if (claimed.count !== 1) {
+      // CREATE/MAP with a mentionId reprocesses the line; dropStaleDiscoveryEvidence
+      // may already have marked this discovery RESOLVED in the same transaction.
+      const current = await tx.discovery.findUnique({
+        where: { id: input.discoveryId },
+        select: { status: true, resolvedByDecisionId: true },
+      });
+      const alreadyClosedHere =
+        current?.status === nextStatus &&
+        (current.resolvedByDecisionId === null ||
+          current.resolvedByDecisionId === decisionId);
+      if (!alreadyClosedHere)
+        throw new OntologyError("That discovery was already decided");
+      if (current.resolvedByDecisionId === null) {
+        await tx.discovery.update({
+          where: { id: input.discoveryId },
+          data: { resolvedByDecisionId: decisionId },
+        });
+      }
+    }
   }
 
   return { decisionId, revision, payload, effects };
@@ -168,10 +277,14 @@ export async function deferDiscovery(
   await db.discovery.update({ where: { id }, data: { status: "DEFERRED" } });
 }
 
-/** Creates the entries or activates existing ones (recording their previous status). */
-async function ensureActiveEntries(
+/**
+ * Creates lexicon entries at the given status, or leaves an existing non-deprecated
+ * entry alone (recording activation only when promoting to ACTIVE).
+ */
+async function ensureEntries(
   context: EffectContext,
-  inputs: readonly SnapshotEntryInput[]
+  inputs: readonly SnapshotEntryInput[],
+  status: "ACTIVE" | "PROPOSED"
 ): Promise<void> {
   const { tx, effects } = context;
   for (const input of inputs) {
@@ -182,7 +295,7 @@ async function ensureActiveEntries(
       select: { id: true, status: true },
     });
     if (existing) {
-      if (existing.status !== "ACTIVE") {
+      if (status === "ACTIVE" && existing.status !== "ACTIVE") {
         await tx.lexiconEntry.update({
           where: { id: existing.id },
           data: { status: "ACTIVE", revisionRetired: null },
@@ -195,13 +308,15 @@ async function ensureActiveEntries(
       }
       continue;
     }
+    if (status === "ACTIVE")
+      await assertExclusiveMatchAvailable(tx, matchKey, input);
     const [created] = await createLexiconEntries(
       tx,
       [
         {
           ...input,
           kind: input.role === "FOOD" ? (input.kind ?? null) : null,
-          status: "ACTIVE",
+          status,
           decisionId: context.decisionId,
         },
       ],
@@ -210,6 +325,39 @@ async function ensureActiveEntries(
     if (created)
       effects.created.push({ table: "LexiconEntry", id: created.id });
   }
+}
+
+/** Blocks a second ACTIVE exclusive-role meaning for the same matchKey. */
+async function assertExclusiveMatchAvailable(
+  tx: DbClient,
+  matchKey: string,
+  input: SnapshotEntryInput,
+  excludeEntryId?: string
+): Promise<void> {
+  if (!isExclusiveMatchRole(input.role)) return;
+  const targetKey = computeTargetKey(input);
+  const conflict = await tx.lexiconEntry.findFirst({
+    where: {
+      matchKey,
+      role: input.role,
+      status: "ACTIVE",
+      NOT: { targetKey },
+      ...(excludeEntryId ? { id: { not: excludeEntryId } } : {}),
+    },
+    select: { id: true },
+  });
+  if (conflict)
+    throw new OntologyError(
+      exclusiveRoleConflictMessage(input.text, input.role)
+    );
+}
+
+/** Creates the entries or activates existing ones (recording their previous status). */
+async function ensureActiveEntries(
+  context: EffectContext,
+  inputs: readonly SnapshotEntryInput[]
+): Promise<void> {
+  await ensureEntries(context, inputs, "ACTIVE");
 }
 
 async function addApplicability(
@@ -251,7 +399,11 @@ async function ensureActiveRelationship(
     where: { sourceId_targetId_type: { sourceId, targetId, type } },
     select: { id: true, status: true },
   });
-  if (existing?.status === "ACTIVE") return;
+  if (existing?.status === "ACTIVE") {
+    await shareManualTagsAndCategories(tx, sourceId, targetId);
+    await resolveMatchingRelationshipSuggestions(context, sourceId, targetId);
+    return;
+  }
   if (existing?.status === "PROPOSED") {
     await tx.foodRelationship.update({
       where: { id: existing.id },
@@ -262,6 +414,8 @@ async function ensureActiveRelationship(
       id: existing.id,
       previous: "PROPOSED",
     });
+    await shareManualTagsAndCategories(tx, sourceId, targetId);
+    await resolveMatchingRelationshipSuggestions(context, sourceId, targetId);
     return;
   }
   // A deprecated edge is replaced, so the cycle check runs again.
@@ -275,6 +429,46 @@ async function ensureActiveRelationship(
     decisionId: context.decisionId,
   });
   effects.created.push({ table: "FoodRelationship", id });
+  await shareManualTagsAndCategories(tx, sourceId, targetId);
+  await resolveMatchingRelationshipSuggestions(context, sourceId, targetId);
+}
+
+/**
+ * Closes open (or deferred) RELATIONSHIP_SUGGESTION cards for this directed pair once the edge is real, so creating/editing with a parent does not leave a leftover teach card.
+ */
+async function resolveMatchingRelationshipSuggestions(
+  context: EffectContext,
+  sourceId: string,
+  targetId: string
+): Promise<void> {
+  const open = await context.tx.discovery.findMany({
+    where: {
+      type: "RELATIONSHIP_SUGGESTION",
+      status: { in: ["OPEN", "DEFERRED"] },
+    },
+    select: { id: true, payload: true },
+  });
+  const matchingIds = open
+    .filter((row) => {
+      if (!row.payload || typeof row.payload !== "object") return false;
+      const payload = row.payload as {
+        sourceConceptId?: unknown;
+        targetConceptId?: unknown;
+      };
+      return (
+        payload.sourceConceptId === sourceId &&
+        payload.targetConceptId === targetId
+      );
+    })
+    .map((row) => row.id);
+  if (matchingIds.length === 0) return;
+  await context.tx.discovery.updateMany({
+    where: { id: { in: matchingIds } },
+    data: {
+      status: "RESOLVED",
+      resolvedByDecisionId: context.decisionId,
+    },
+  });
 }
 
 async function mapPhrase(
@@ -318,6 +512,65 @@ async function mapPhrase(
     });
 }
 
+/**
+ * Reparse the mention's line with the just-taught lexicon (EXPLORATORY), then verify onto the chosen concept. Without the reparse, Verified would stick while unresolved/UNKNOWN tokens from the old parse stayed on the row.
+ */
+async function settleMentionWithConcept(
+  context: EffectContext,
+  mentionId: string,
+  conceptId: string | null,
+  attributeValueIds: readonly string[] = []
+): Promise<void> {
+  const { tx, effects, userId } = context;
+  const mention = await tx.ingredientMention.findUnique({
+    where: { id: mentionId },
+    select: {
+      id: true,
+      parsedLineId: true,
+      spanStart: true,
+      spanEnd: true,
+    },
+  });
+  if (!mention) throw new OntologyError("That mention no longer exists");
+
+  const line = await tx.parsedIngredientLine.findUnique({
+    where: { id: mention.parsedLineId },
+    select: { id: true, reference: true, noteId: true },
+  });
+  let targetId = mention.id;
+  if (line) {
+    const resolverContext = buildResolverContext(
+      await loadResolverSnapshot(tx)
+    );
+    await processLines(tx, [line], resolverContext, { mode: "EXPLORATORY" });
+    const after = await tx.ingredientMention.findMany({
+      where: { parsedLineId: mention.parsedLineId },
+      select: { id: true, conceptId: true, spanStart: true, spanEnd: true },
+    });
+    const byConcept = conceptId
+      ? after.find((row) => row.conceptId === conceptId)
+      : undefined;
+    const sameId = after.find((row) => row.id === mentionId);
+    const overlapping = after.find(
+      (row) =>
+        row.spanStart < mention.spanEnd && row.spanEnd > mention.spanStart
+    );
+    targetId = byConcept?.id ?? sameId?.id ?? overlapping?.id ?? mentionId;
+  }
+
+  const stillThere = await tx.ingredientMention.findUnique({
+    where: { id: targetId },
+    select: { id: true },
+  });
+  if (!stillThere) throw new OntologyError("That mention no longer exists");
+
+  await markMentionVerified(tx, targetId, userId, {
+    conceptId,
+    attributeValueIds: [...attributeValueIds],
+  });
+  effects.updated.push({ table: "IngredientMention", id: targetId });
+}
+
 async function applyEffects(
   context: EffectContext,
   payload: DecisionPayload
@@ -336,19 +589,77 @@ async function applyEffects(
       return;
 
     case "CREATE_CONCEPT": {
+      // Proposed food for Ingredients needs review, but FOOD names are ACTIVE so conservative parse resolves immediately.
+      const canonicalName = payload.canonicalName.trim().toLowerCase();
+      const createdPayload = {
+        ...payload,
+        canonicalName,
+        ...(payload.plural !== undefined
+          ? {
+              plural:
+                payload.plural === null
+                  ? null
+                  : payload.plural.trim().toLowerCase(),
+            }
+          : {}),
+      };
       const { id } = await createConcept(tx, {
-        canonicalName: payload.canonicalName,
-        status: "VERIFIED",
+        canonicalName,
+        status: "PROPOSED",
       });
       effects.created.push({ table: "FoodConcept", id });
-      await ensureActiveEntries(context, createConceptEntries(payload, id));
-      for (const relationship of payload.relationships)
+      await ensureEntries(
+        context,
+        createConceptEntries(createdPayload, id),
+        "ACTIVE"
+      );
+      for (const relationship of payload.relationships) {
+        let targetId = relationship.targetConceptId;
+        if (relationship.createTarget) {
+          const relatedName =
+            relationship.createTarget.canonicalName.trim().toLowerCase();
+          const existingRelated = await tx.foodConcept.findFirst({
+            where: {
+              canonicalName: { equals: relatedName, mode: "insensitive" },
+              status: { not: "DEPRECATED" },
+            },
+            select: { id: true },
+          });
+          if (existingRelated) {
+            targetId = existingRelated.id;
+          } else {
+            const related = await createConcept(tx, {
+              canonicalName: relatedName,
+              status: "PROPOSED",
+            });
+            effects.created.push({ table: "FoodConcept", id: related.id });
+            await ensureEntries(
+              context,
+              createConceptEntries(
+                {
+                  type: "CREATE_CONCEPT",
+                  canonicalName: relatedName,
+                  phrase: relatedName,
+                  relationships: [],
+                },
+                related.id
+              ),
+              "ACTIVE"
+            );
+            targetId = related.id;
+          }
+        }
+        if (!targetId)
+          throw new OntologyError(
+            "Each relationship needs an existing or newly created related food"
+          );
         await ensureActiveRelationship(
           context,
           id,
-          relationship.targetConceptId,
+          targetId,
           relationship.relationshipType
         );
+      }
       const attributeValueIds = [...new Set(payload.attributeValueIds ?? [])];
       if (attributeValueIds.length > 0) {
         await tx.conceptAttribute.createMany({
@@ -359,6 +670,9 @@ async function applyEffects(
           })),
         });
       }
+      // Teaching from a note: reparse with the new names, then pin the mention.
+      if (payload.mentionId)
+        await settleMentionWithConcept(context, payload.mentionId, id, []);
       return;
     }
 
@@ -376,23 +690,104 @@ async function applyEffects(
       }
       return;
 
-    case "CLASSIFY_MODIFIER":
-      await ensureActiveEntries(context, [modifierEntryFor(payload)]);
+    case "CLASSIFY_MODIFIER": {
+      const resolved = await resolveClassifyModifier(context, payload);
+      await ensureActiveEntries(context, [modifierEntryFor(resolved)]);
       if (
-        payload.role === "ATTRIBUTE" &&
-        payload.attributeValueId &&
-        payload.applicableConceptIds?.length
+        resolved.role === "ATTRIBUTE" &&
+        resolved.attributeValueId &&
+        resolved.applicableConceptIds?.length
       )
         await addApplicability(
           context,
-          await definitionOf(tx, payload.attributeValueId),
-          payload.applicableConceptIds
+          await definitionOf(tx, resolved.attributeValueId),
+          resolved.applicableConceptIds
         );
       return;
+    }
 
-    case "IGNORE_TOKEN":
+    case "IGNORE_TOKEN": {
       await ensureActiveEntries(context, [modifierEntryFor(payload)]);
+      if (payload.flagForGrammarReview) {
+        const key = entryMatchKey(payload.token);
+        await upsertDiscoveries(
+          tx,
+          [
+            {
+              key,
+              payload: {
+                type: "GRAMMAR_REVIEW",
+                phrase: payload.token,
+              },
+              evidence: [],
+            },
+          ],
+          context.revision
+        );
+      }
       return;
+    }
+
+    case "RETIRE_ENTRY": {
+      const entry = await tx.lexiconEntry.findUnique({
+        where: { id: payload.entryId },
+        select: { id: true, text: true, status: true },
+      });
+      if (!entry) throw new OntologyError("That lexicon entry does not exist");
+      if (entry.status === "DEPRECATED") return;
+      await deprecateLexiconEntries(tx, [entry.id], context.revision);
+      effects.deprecated.push({
+        table: "LexiconEntry",
+        id: entry.id,
+        previous: entry.status,
+      });
+      return;
+    }
+
+    case "FLAG_GRAMMAR_REVIEW": {
+      const key = payload.lineId
+        ? `line:${payload.lineId}`
+        : entryMatchKey(payload.phrase);
+      let evidence: {
+        mentionId: string;
+        noteId: string | null;
+        spanStart: number;
+        spanEnd: number;
+      }[] = [];
+      if (payload.lineId) {
+        const mentions = await tx.ingredientMention.findMany({
+          where: { parsedLineId: payload.lineId },
+          select: {
+            id: true,
+            spanStart: true,
+            spanEnd: true,
+            parsedLine: { select: { noteId: true } },
+          },
+        });
+        evidence = mentions.map((mention) => ({
+          mentionId: mention.id,
+          noteId: mention.parsedLine.noteId,
+          spanStart: mention.spanStart,
+          spanEnd: mention.spanEnd,
+        }));
+      }
+      await upsertDiscoveries(
+        tx,
+        [
+          {
+            key,
+            payload: {
+              type: "GRAMMAR_REVIEW",
+              phrase: payload.phrase,
+              ...(payload.example ? { example: payload.example } : {}),
+            },
+            evidence,
+          },
+        ],
+        context.revision
+      );
+      return;
+    }
 
     case "ADD_ATTRIBUTE_VALUE": {
       const existing = await tx.attributeValue.findUnique({
@@ -442,19 +837,6 @@ async function applyEffects(
     }
 
     case "CORRECT_MENTION": {
-      const mention = await tx.ingredientMention.findUnique({
-        where: { id: payload.mentionId },
-        select: { id: true },
-      });
-      if (!mention) throw new OntologyError("That mention no longer exists");
-      await markMentionVerified(tx, payload.mentionId, context.userId, {
-        conceptId: payload.conceptId,
-        attributeValueIds: payload.attributeValueIds,
-      });
-      effects.updated.push({
-        table: "IngredientMention",
-        id: payload.mentionId,
-      });
       if (payload.teachPhrase && payload.conceptId)
         await mapPhrase(
           context,
@@ -463,6 +845,12 @@ async function applyEffects(
           "ALIAS",
           false
         );
+      await settleMentionWithConcept(
+        context,
+        payload.mentionId,
+        payload.conceptId,
+        payload.attributeValueIds
+      );
       return;
     }
 
@@ -539,10 +927,14 @@ async function editConcept(
   if (concept.status === "DEPRECATED")
     throw new OntologyError("A merged concept cannot be edited");
 
-  if (payload.canonicalName && payload.canonicalName !== concept.canonicalName) {
+  const nextCanonicalName = payload.canonicalName?.trim().toLowerCase();
+  if (nextCanonicalName && nextCanonicalName !== concept.canonicalName) {
+    await assertCanonicalNameAvailable(tx, nextCanonicalName, {
+      excludeId: payload.conceptId,
+    });
     await tx.foodConcept.update({
       where: { id: payload.conceptId },
-      data: { canonicalName: payload.canonicalName },
+      data: { canonicalName: nextCanonicalName },
     });
     effects.updated.push({
       table: "FoodConcept",
@@ -553,8 +945,7 @@ async function editConcept(
   }
 
   const targetKey = computeTargetKey({ role: "FOOD", conceptId: payload.conceptId });
-  // A proposed food's new names stay proposed until it is approved
-  const nameStatus = concept.status === "PROPOSED" ? "PROPOSED" : "ACTIVE";
+  // FOOD names resolve immediately even while the concept is still proposed.
   for (const name of payload.addNames ?? []) {
     const existing = await tx.lexiconEntry.findUnique({
       where: {
@@ -571,7 +962,7 @@ async function editConcept(
             role: "FOOD",
             kind: name.kind,
             conceptId: payload.conceptId,
-            status: nameStatus,
+            status: "ACTIVE",
             decisionId: context.decisionId,
           },
         ],
@@ -584,7 +975,7 @@ async function editConcept(
     await tx.lexiconEntry.update({
       where: { id: existing.id },
       data: {
-        status: existing.status === "DEPRECATED" ? nameStatus : existing.status,
+        status: existing.status === "DEPRECATED" ? "ACTIVE" : existing.status,
         kind: name.kind,
         revisionRetired: null,
       },
@@ -751,6 +1142,8 @@ async function editEntry(
     await updateInPlace(existing.id, existing);
     return;
   }
+  if (status === "ACTIVE")
+    await assertExclusiveMatchAvailable(tx, matchKey, replacement, payload.entryId);
   const [created] = await createLexiconEntries(
     tx,
     [{ ...replacement, kind, status, decisionId: context.decisionId }],

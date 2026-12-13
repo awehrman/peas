@@ -278,8 +278,8 @@ describe("PerformanceOptimizer", () => {
     it("should provide recommendations for high memory usage", () => {
       const originalMemoryUsage = process.memoryUsage;
       process.memoryUsage = vi.fn(() => ({
-        heapUsed: 150 * 1024 * 1024, // 150MB - above the default 100MB threshold
-        heapTotal: 200 * 1024 * 1024,
+        heapUsed: 600 * 1024 * 1024, // 600MB - above the default 500MB threshold
+        heapTotal: 800 * 1024 * 1024,
         external: 10 * 1024 * 1024,
         arrayBuffers: 5 * 1024 * 1024,
         rss: 300 * 1024 * 1024,
@@ -655,7 +655,7 @@ describe("PerformanceOptimizer", () => {
       const highMemoryMetrics: PerformanceMetrics = {
         operation: "high_memory_operation",
         duration: 100,
-        memoryUsage: 150 * 1024 * 1024, // 150MB - above 100MB threshold
+        memoryUsage: 600 * 1024 * 1024, // 600MB - above 500MB threshold
         cpuUsage: 0,
         timestamp: new Date(),
       };
@@ -673,7 +673,7 @@ describe("PerformanceOptimizer", () => {
       const normalMetrics: PerformanceMetrics = {
         operation: "normal_operation",
         duration: 500, // 500ms - below 1 second threshold
-        memoryUsage: 50 * 1024 * 1024, // 50MB - below 100MB threshold
+        memoryUsage: 150 * 1024 * 1024, // 150MB - below 500MB threshold
         cpuUsage: 0,
         timestamp: new Date(),
       };

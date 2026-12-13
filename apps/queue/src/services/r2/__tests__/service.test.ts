@@ -103,7 +103,6 @@ describe("R2Service", () => {
     it("should upload file successfully", async () => {
       const mockResult = { ETag: '"test-etag"' };
       mockS3Client.send.mockResolvedValue(mockResult);
-      mockGetSignedUrl.mockResolvedValue("https://presigned-url.com");
 
       const result = await r2Service.uploadFile(
         "/path/to/file.jpg",
@@ -117,10 +116,10 @@ describe("R2Service", () => {
           constructor: expect.any(Function),
         })
       );
-      expect(mockGetSignedUrl).toHaveBeenCalled();
+      expect(mockGetSignedUrl).not.toHaveBeenCalled();
       expect(result).toEqual({
         key: "test-key.jpg",
-        url: "https://presigned-url.com",
+        url: "https://example.com/test-key.jpg",
         size: 123,
         etag: "test-etag",
       });
@@ -129,7 +128,6 @@ describe("R2Service", () => {
     it("should upload file with custom contentType", async () => {
       const mockResult = { ETag: '"test-etag"' };
       mockS3Client.send.mockResolvedValue(mockResult);
-      mockGetSignedUrl.mockResolvedValue("https://presigned-url.com");
 
       const result = await r2Service.uploadFile(
         "/path/to/file.jpg",
@@ -144,10 +142,24 @@ describe("R2Service", () => {
       );
       expect(result).toEqual({
         key: "test-key.jpg",
-        url: "https://presigned-url.com",
+        url: "https://example.com/test-key.jpg",
         size: 123,
         etag: "test-etag",
       });
+    });
+
+    it("should persist the account endpoint when publicUrl is unset", async () => {
+      const serviceWithoutPublicUrl = new R2Service(mockConfigWithoutPublicUrl);
+      mockS3Client.send.mockResolvedValue({ ETag: '"test-etag"' });
+
+      const result = await serviceWithoutPublicUrl.uploadFile(
+        "/path/to/file.jpg",
+        "processed/import/a.jpg"
+      );
+
+      expect(result.url).toBe(
+        "https://test-account.r2.cloudflarestorage.com/test-bucket/processed/import/a.jpg"
+      );
     });
 
     it("should handle upload error", async () => {
@@ -188,7 +200,6 @@ describe("R2Service", () => {
     it("should upload buffer successfully", async () => {
       const mockResult = { ETag: '"test-etag"' };
       mockS3Client.send.mockResolvedValue(mockResult);
-      mockGetSignedUrl.mockResolvedValue("https://presigned-url.com");
 
       const buffer = Buffer.from("test buffer content");
       const result = await r2Service.uploadBuffer(
@@ -202,10 +213,10 @@ describe("R2Service", () => {
           constructor: expect.any(Function),
         })
       );
-      expect(mockGetSignedUrl).toHaveBeenCalled();
+      expect(mockGetSignedUrl).not.toHaveBeenCalled();
       expect(result).toEqual({
         key: "test-key.jpg",
-        url: "https://presigned-url.com",
+        url: "https://example.com/test-key.jpg",
         size: buffer.length,
         etag: "test-etag",
       });
@@ -214,7 +225,6 @@ describe("R2Service", () => {
     it("should upload buffer without contentType", async () => {
       const mockResult = { ETag: '"test-etag"' };
       mockS3Client.send.mockResolvedValue(mockResult);
-      mockGetSignedUrl.mockResolvedValue("https://presigned-url.com");
 
       const buffer = Buffer.from("test buffer content");
       const result = await r2Service.uploadBuffer(buffer, "test-key.jpg");
@@ -226,7 +236,7 @@ describe("R2Service", () => {
       );
       expect(result).toEqual({
         key: "test-key.jpg",
-        url: "https://presigned-url.com",
+        url: "https://example.com/test-key.jpg",
         size: buffer.length,
         etag: "test-etag",
       });
@@ -409,6 +419,17 @@ describe("R2Service", () => {
       const result = service.getPublicUrl("test-key.jpg");
 
       expect(result).toBe("https://example.com/test-key.jpg");
+    });
+
+    it("should strip a trailing slash from publicUrl", () => {
+      const service = new R2Service({
+        ...mockConfig,
+        publicUrl: "https://example.com/",
+      }) as unknown as { getPublicUrl: (key: string) => string };
+
+      expect(service.getPublicUrl("processed/a.jpg")).toBe(
+        "https://example.com/processed/a.jpg"
+      );
     });
 
     it("should return fallback URL when publicUrl is not configured", () => {

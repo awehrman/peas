@@ -1,4 +1,3 @@
-"use client";
 
 import { BarChart, DataTable, LineChart } from "./charts";
 import type { HealthPhrase, HealthSnapshot, HealthTrends } from "./types";

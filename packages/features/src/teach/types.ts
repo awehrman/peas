@@ -11,6 +11,8 @@ export const DISCOVERY_TYPES = [
   "RELATIONSHIP_SUGGESTION",
   "STRUCTURAL_PATTERN",
   "VERIFIED_DRIFT",
+  "GRAMMAR_REVIEW",
+  "RESOLUTION_REVIEW",
 ] as const;
 
 export type DiscoveryType = (typeof DISCOVERY_TYPES)[number];
@@ -46,6 +48,8 @@ export interface SyntaxToken {
   span: TextSpan;
   kind: string;
   roles: string[];
+  /** Lexicon entry ids for LEXEME tokens (empty otherwise). */
+  entryIds?: string[];
   zone: string;
 }
 
@@ -149,6 +153,8 @@ export interface ApplyDecisionResult {
   needsBackgroundReinterpret: boolean;
   /** Set only when the queue could not take the background reinterpretation. */
   reinterpretCommand: string | null;
+  /** Present after a successful apply so the note can offer undo. */
+  decisionId?: string | null;
 }
 
 /** A background reinterpretation run as the job poller reports it. */
@@ -189,7 +195,7 @@ export interface PlaygroundResult {
 }
 
 export const DISCOVERY_TYPE_LABELS: Record<DiscoveryType, string> = {
-  UNKNOWN_FOOD_PHRASE: "Food vocabulary",
+  UNKNOWN_FOOD_PHRASE: "Ingredients",
   UNKNOWN_MODIFIER: "Modifiers",
   ATTRIBUTE_INTERPRETATION: "Attribute meaning",
   IDENTITY_DECISION: "Identity",
@@ -197,6 +203,8 @@ export const DISCOVERY_TYPE_LABELS: Record<DiscoveryType, string> = {
   RELATIONSHIP_SUGGESTION: "Relationships",
   STRUCTURAL_PATTERN: "Structure",
   VERIFIED_DRIFT: "Verified drift",
+  GRAMMAR_REVIEW: "Grammar review",
+  RESOLUTION_REVIEW: "Needs review",
 };
 
 export const MENTION_STATUS_LABELS: Record<MentionStatus, string> = {

@@ -65,8 +65,8 @@ test.describe("Ingredients", () => {
     ).toHaveText("chicken thigh is part of chicken");
     await expect(card.getByText("Approved", { exact: true })).toBeVisible();
     await expect(
-      card.getByRole("link", { name: "Concept details" })
-    ).toHaveAttribute("href", /\/concepts\//);
+      card.getByRole("link", { name: "Ingredient details" })
+    ).toHaveAttribute("href", /\/ingredients\?id=/);
 
     await card.getByRole("button", { name: "Edit chicken thigh" }).click();
     await expect(

@@ -191,7 +191,21 @@ describe("describeDecision", () => {
         phrase: "calamansi",
         relationships: [],
       },
-      "Taught: new concept calamansi",
+      "Taught: new ingredient calamansi",
+    ],
+    [
+      {
+        type: "CREATE_CONCEPT",
+        canonicalName: "venison backstrap",
+        phrase: "venison backstrap",
+        relationships: [
+          {
+            relationshipType: "PART_OF",
+            createTarget: { canonicalName: "venison" },
+          },
+        ],
+      },
+      "Taught: new ingredient venison backstrap (and venison)",
     ],
     [
       {
@@ -235,7 +249,15 @@ describe("describeDecision", () => {
     ],
     [
       { type: "IGNORE_TOKEN", token: "good-quality" },
-      "Taught: ignore good-quality",
+      "Taught: comment good-quality",
+    ],
+    [
+      {
+        type: "FLAG_GRAMMAR_REVIEW",
+        phrase: "½ cup American beautyberry jelly (may substitute)",
+        lineId: "00000000-0000-4000-8000-0000000000aa",
+      },
+      "Flagged for grammar review: ½ cup American beautyberry jelly (may substitute)",
     ],
     [{ type: "REJECT", reason: "noise" }, "Rejected"],
     [
@@ -259,7 +281,7 @@ describe("describeDecision", () => {
         conceptId: "00000000-0000-4000-8000-0000000000aa",
         kind: "ALIAS",
       },
-      "Taught: x is a concept",
+      "Taught: x is an ingredient",
     ],
   ])("%j", async (payload, expected) => {
     expect(await describeDecision(payload)).toBe(expected);

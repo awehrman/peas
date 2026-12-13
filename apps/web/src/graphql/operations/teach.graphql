@@ -30,6 +30,7 @@ fragment SyntaxTokenFields on SyntaxToken {
   }
   kind
   roles
+  entryIds
   zone
 }
 
@@ -67,6 +68,7 @@ fragment MentionFields on Mention {
   unresolved {
     ...TextSpanFields
   }
+  openDiscoveryId
 }
 
 fragment DiscoveryFields on Discovery {
@@ -363,5 +365,74 @@ mutation RunExploratorySweep {
 mutation TakeHealthSnapshot {
   takeHealthSnapshot {
     ...PayloadFields
+  }
+}
+
+query Vocabulary {
+  vocabulary {
+    definitions {
+      id
+      key
+      name
+    }
+    attributeValues {
+      id
+      key
+      label
+      definitionId
+      definitionKey
+      definitionName
+    }
+    preparations {
+      id
+      key
+      label
+    }
+    degreeKeys
+    measurementModifierKeys
+    instructionKeys
+  }
+}
+
+query MeasureUnits($includeDeprecated: Boolean) {
+  measureUnits(includeDeprecated: $includeDeprecated) {
+    id
+    dimension
+    display
+    aliases
+    caseSensitiveAliases
+    abbreviations
+    builtin
+    status
+  }
+}
+
+mutation UpsertUnit($input: UpsertUnitInput!) {
+  upsertUnit(input: $input) {
+    ...PayloadFields
+    unit {
+      id
+      dimension
+      display
+      aliases
+      caseSensitiveAliases
+      abbreviations
+      builtin
+      status
+    }
+    linesReprocessed
+    needsBackgroundReinterpret
+  }
+}
+
+mutation RetireUnit($id: ID!) {
+  retireUnit(id: $id) {
+    ...PayloadFields
+    unit {
+      id
+      status
+    }
+    linesReprocessed
+    needsBackgroundReinterpret
   }
 }

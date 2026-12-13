@@ -906,6 +906,26 @@ export async function decideStructureProposal(
     status === "REJECTED" ? null : (context ?? (await loadResolverContext()));
   await prisma.$transaction(
     async (tx) => {
+      // Lock the row so concurrent decides cannot both pass the OPEN check
+      await tx.$executeRaw`
+        SELECT 1 FROM "StructureProposal" WHERE id = ${proposalId}::uuid FOR UPDATE
+      `;
+      const locked = await tx.structureProposal.findUnique({
+        where: { id: proposalId },
+        select: { status: true, decidedLabel: true },
+      });
+      if (!locked || locked.status !== "OPEN") {
+        if (
+          locked &&
+          locked.status === status &&
+          locked.decidedLabel === label
+        )
+          return;
+        throw new OntologyError(
+          "This line was already decided; undo that first"
+        );
+      }
+
       const effects: StructureEffect[] = [];
       if (status !== "REJECTED") {
         const found = await findLine(tx, proposal);
@@ -1062,8 +1082,8 @@ export async function decideStructureProposal(
           for (const lineId of reparse)
             await reparseIngredientLine(tx, lineId, resolverContext);
       }
-      await tx.structureProposal.update({
-        where: { id: proposalId },
+      const claimed = await tx.structureProposal.updateMany({
+        where: { id: proposalId, status: "OPEN" },
         data: {
           status,
           decidedLabel: label,
@@ -1081,6 +1101,10 @@ export async function decideStructureProposal(
               : Prisma.DbNull,
         },
       });
+      if (claimed.count !== 1)
+        throw new OntologyError(
+          "This line was already decided; undo that first"
+        );
     },
     { timeout: 30_000, maxWait: 10_000 }
   );
@@ -1221,4 +1245,137 @@ export async function decideStructurePattern(
     }
   }
   return result;
+}
+
+/**
+ * Refiles a note line to another kind from the note page (no open structure
+ * proposal required). Creates a manual structure proposal so the change stays
+ * undoable on the Structure tab, then applies the same CHANGE effects.
+ *
+ * @example
+ * await refileNoteLine({ lineId, source: "INSTRUCTION", label: "INGREDIENT" }, userId)
+ */
+export async function refileNoteLine(
+  input: {
+    lineId: string;
+    source: "INGREDIENT" | "INSTRUCTION";
+    label: LineLabel;
+  },
+  userId: string,
+  { context }: { context?: ResolverContext } = {}
+): Promise<{ proposalId: string; noteId: string }> {
+  if (input.source === "INGREDIENT" && input.label === "INGREDIENT")
+    throw new OntologyError("That line is already an ingredient");
+  if (input.source === "INSTRUCTION" && input.label === "INSTRUCTION")
+    throw new OntologyError("That line is already an instruction");
+
+  const line =
+    input.source === "INGREDIENT"
+      ? await prisma.parsedIngredientLine.findUnique({
+          where: { id: input.lineId },
+          select: {
+            id: true,
+            noteId: true,
+            reference: true,
+            contentIndex: true,
+            isActive: true,
+            lineKind: true,
+          },
+        })
+      : await prisma.parsedInstructionLine.findUnique({
+          where: { id: input.lineId },
+          select: {
+            id: true,
+            noteId: true,
+            originalText: true,
+            contentIndex: true,
+            isActive: true,
+            lineKind: true,
+          },
+        });
+  if (!line || !line.isActive)
+    throw new OntologyError("That line is not on this note anymore");
+  if (!line.noteId)
+    throw new OntologyError("That line is not attached to a note");
+
+  const noteId = line.noteId;
+  const text =
+    input.source === "INGREDIENT"
+      ? (line as { reference: string }).reference
+      : (line as { originalText: string }).originalText;
+  const contentIndex = line.contentIndex ?? 0;
+  // Unique per line so a second refile after a prior decision still works.
+  const textHash = structureTextHash(`manual:${line.id}:${text}`);
+  const proposalJson = {
+    type: "RECLASSIFY" as const,
+    kind: input.label,
+  };
+  const proposedLabel = proposalLabel(proposalJson);
+
+  const existingOpen = await prisma.structureProposal.findFirst({
+    where: { noteId, textHash, status: "OPEN" },
+    select: { id: true },
+  });
+  const proposalId =
+    existingOpen?.id ??
+    (
+      await prisma.structureProposal.create({
+        data: {
+          noteId,
+          contentIndex,
+          text,
+          textHash,
+          assignedKind: input.source,
+          proposal: toJson(
+            parseOrThrow(
+              StructureProposalSchema,
+              proposalJson,
+              "StructureProposal.proposal"
+            )
+          ),
+          proposedLabel,
+          patternKey: `MANUAL_REFILE:${input.label}`,
+          margin: 0,
+          signals: toJson([]),
+          classifierVersion: "manual-note",
+        },
+      })
+    ).id;
+
+  const decided = await decideStructureProposal(
+    proposalId,
+    { action: "CHANGE", label: input.label },
+    userId,
+    { context }
+  );
+  return { proposalId: decided.id, noteId };
+}
+
+/**
+ * Updates an instruction line's displayed text (curator typo fix). Does not
+ * rewrite note HTML. The saved text is used if the line is later refiled to
+ * an ingredient.
+ *
+ * @example
+ * await updateInstructionLineText(lineId, "Season the venison and rest.")
+ */
+export async function updateInstructionLineText(
+  lineId: string,
+  text: string
+): Promise<{ noteId: string }> {
+  const trimmed = text.trim();
+  if (!trimmed) throw new OntologyError("Instruction text cannot be empty");
+  const line = await prisma.parsedInstructionLine.findUnique({
+    where: { id: lineId },
+    select: { id: true, noteId: true, isActive: true },
+  });
+  if (!line || !line.isActive)
+    throw new OntologyError("That instruction line is not on this note anymore");
+  if (!line.noteId)
+    throw new OntologyError("That instruction line is not attached to a note");
+  await prisma.parsedInstructionLine.update({
+    where: { id: lineId },
+    data: { originalText: trimmed },
+  });
+  return { noteId: line.noteId };
 }

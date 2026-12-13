@@ -1,4 +1,3 @@
-"use client";
 
 import { RoleLegend } from "./highlighted-line";
 import { ImpactPreview } from "./impact-preview";

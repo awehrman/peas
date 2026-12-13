@@ -140,13 +140,13 @@ describe("ConceptUsagePanel", () => {
     ).toHaveTextContent("Recipes15");
   });
 
-  it("names the wider expansion when foods made from it are included", () => {
+  it("names the wider expansion when ingredients made from it are included", () => {
     renderPanel({
       options: { includeMadeFrom: true, includeNeedsReview: false },
     });
     expect(
       screen.getByRole("columnheader", {
-        name: "With kinds, parts, and foods made from it",
+        name: "With kinds, parts, and ingredients made from it",
       })
     ).toBeInTheDocument();
   });
@@ -155,7 +155,7 @@ describe("ConceptUsagePanel", () => {
     renderPanel();
     expect(screen.getByRole("link", { name: "chicken thigh" })).toHaveAttribute(
       "href",
-      `/concepts/${THIGH_ID}`
+      `/ingredients?id=${THIGH_ID}`
     );
     expect(screen.getByText(/\(part of chicken\)/)).toBeInTheDocument();
     expect(
@@ -190,7 +190,9 @@ describe("ConceptUsagePanel", () => {
   it("reports each switch change", () => {
     const { onOptionsChange } = renderPanel();
     fireEvent.click(
-      screen.getByRole("checkbox", { name: "Include foods made from it" })
+      screen.getByRole("checkbox", {
+        name: "Include ingredients made from it",
+      })
     );
     expect(onOptionsChange).toHaveBeenLastCalledWith({
       includeMadeFrom: true,

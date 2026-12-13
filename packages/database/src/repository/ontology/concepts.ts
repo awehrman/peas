@@ -32,18 +32,49 @@ export interface ConceptCreateInput {
 }
 
 /**
- * Creates a concept with a unique slug ("apple", then "apple-2", ...).
+ * Rejects when a non-deprecated food already uses this canonical name
+ * (case-insensitive). Pass `excludeId` when renaming an existing concept.
  *
  * @example
- * await createConcept(tx, { canonicalName: "Granny Smith Apple" }) // { id: "0193...", slug: "granny-smith-apple" }
+ * await assertCanonicalNameAvailable(tx, "shallot")
+ * await assertCanonicalNameAvailable(tx, "Shallot", { excludeId: shallotId })
+ */
+export async function assertCanonicalNameAvailable(
+  tx: DbClient,
+  canonicalName: string,
+  { excludeId }: { excludeId?: string } = {}
+): Promise<void> {
+  const name = canonicalName.trim().toLowerCase();
+  if (!name) throw new OntologyError("A concept needs a canonical name");
+  const existing = await tx.foodConcept.findFirst({
+    where: {
+      canonicalName: { equals: name, mode: "insensitive" },
+      status: { not: "DEPRECATED" },
+      ...(excludeId ? { id: { not: excludeId } } : {}),
+    },
+    select: { canonicalName: true },
+  });
+  if (existing)
+    throw new OntologyError(
+      `A food named “${existing.canonicalName}” already exists`
+    );
+}
+
+/**
+ * Creates a concept with a unique slug ("apple", then "apple-2", ...).
+ * Non-deprecated canonical names must be unique (case-insensitive).
+ *
+ * @example
+ * await createConcept(tx, { canonicalName: "Granny Smith Apple" }) // { id: "0193...", slug: "granny-smith-apple", stored as "granny smith apple" }
  */
 export async function createConcept(
   tx: DbClient,
   input: ConceptCreateInput
 ): Promise<{ id: string; slug: string }> {
-  const canonicalName = input.canonicalName.trim();
+  const canonicalName = input.canonicalName.trim().toLowerCase();
   if (!canonicalName)
     throw new OntologyError("A concept needs a canonical name");
+  await assertCanonicalNameAvailable(tx, canonicalName);
 
   const base = slugify(canonicalName);
   const taken = await tx.foodConcept.findMany({
@@ -342,7 +373,14 @@ export async function listConcepts(
         _count: {
           select: {
             entries: { where: { status: { not: "DEPRECATED" } } },
-            mentions: true,
+            mentions: {
+              where: {
+                parsedLine: {
+                  isActive: true,
+                  Note: { archivedAt: null },
+                },
+              },
+            },
           },
         },
       },
@@ -381,7 +419,10 @@ export async function getConceptMentions(
   db: DbClient = prisma
 ): Promise<ConceptMentionExample[]> {
   const rows = await db.ingredientMention.findMany({
-    where: { conceptId },
+    where: {
+      conceptId,
+      parsedLine: { isActive: true, Note: { archivedAt: null } },
+    },
     orderBy: { id: "desc" },
     take: limit,
     select: {

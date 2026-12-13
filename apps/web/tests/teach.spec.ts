@@ -68,8 +68,12 @@ test.describe("Teach Peas", () => {
       "apple (color: green)"
     );
 
-    await visit(page, "/concepts?query=green%20apple");
-    await expect(page.getByText("No concepts found.")).toBeVisible();
+    await visit(page, "/ingredients");
+    await expect(
+      page
+        .getByRole("region", { name: "Ingredients" })
+        .getByRole("link", { name: /^green apple/ })
+    ).toHaveCount(0);
   });
 
   test("scenario C: boneless skinless chicken thighs keep their attributes, and the concept is part of chicken", async ({
@@ -80,14 +84,16 @@ test.describe("Teach Peas", () => {
       readingOf(page, "1 lb boneless skinless chicken thighs")
     ).toContainText("chicken thigh (bone: boneless, skin: skinless)");
 
-    await visit(page, "/concepts?query=chicken%20thigh");
-    await page.getByRole("link", { name: /^chicken thigh/ }).click();
+    await visit(page, "/ingredients");
+    await page
+      .getByRole("region", { name: "Ingredients" })
+      .getByRole("link", { name: /^chicken thigh/ })
+      .click();
     await expect(
-      page.getByRole("heading", { name: "chicken thigh", level: 1 })
-    ).toBeVisible();
-    await expect(
-      page.getByRole("listitem").filter({ hasText: "is part of" })
-    ).toContainText("chicken thigh is part of chicken");
+      page
+        .getByRole("region", { name: "Selected ingredient" })
+        .getByRole("list", { name: "Base ingredients" })
+    ).toHaveText("chicken thigh is part of chicken");
   });
 
   test("scenario E: a corrected mention is verified and survives another backfill", async ({
@@ -124,12 +130,12 @@ test.describe("Teach Peas", () => {
 
     await page.keyboard.press("6");
     await expect(
-      page.getByRole("radio", { name: new RegExp(`Ignore "${modifier}"`) })
+      page.getByRole("radio", { name: new RegExp(`Comment "${modifier}"`) })
     ).toBeChecked();
     await expect(page.getByTestId("impact-summary")).toHaveText(
       /1 mention would change/
     );
     await page.keyboard.press("Enter");
-    await expect(page.getByText(`Taught: ignore ${modifier}`)).toBeVisible();
+    await expect(page.getByText(`Taught: comment ${modifier}`)).toBeVisible();
   });
 });

@@ -41,28 +41,32 @@ describe("knowledgeSectionFor", () => {
   it("maps each path to its tab", () => {
     expect(knowledgeSectionFor("/teach")).toBe("queue");
     expect(knowledgeSectionFor("/teach/playground")).toBe("queue");
-    expect(knowledgeSectionFor("/concepts/abc")).toBe("concepts");
-    expect(knowledgeSectionFor("/lexicon")).toBe("lexicon");
+    expect(knowledgeSectionFor("/teach/lexicon")).toBe("lexicon");
     expect(knowledgeSectionFor("/teach/health")).toBe("health");
+    expect(knowledgeSectionFor("/teach/parsing")).toBe("parsing");
+    expect(knowledgeSectionFor("/teach/units")).toBe("units");
     expect(knowledgeSectionFor("/teach/glossary")).toBe("glossary");
   });
 });
 
 describe("KnowledgeTabs", () => {
   it("marks only the active tab as the current page", () => {
-    render(withNavigation(<KnowledgeTabs active="concepts" />));
+    render(withNavigation(<KnowledgeTabs active="lexicon" />));
     const nav = screen.getByRole("navigation", { name: "Knowledge" });
-    expect(within(nav).getByRole("link", { name: "Concepts" })).toHaveAttribute(
+    expect(within(nav).getByRole("link", { name: "Lexicon" })).toHaveAttribute(
       "aria-current",
       "page"
+    );
+    expect(within(nav).getByRole("link", { name: "Lexicon" })).toHaveAttribute(
+      "href",
+      "/teach/lexicon"
     );
     expect(
       within(nav).getByRole("link", { name: "Review queue" })
     ).not.toHaveAttribute("aria-current");
-    expect(within(nav).getByRole("link", { name: "Lexicon" })).toHaveAttribute(
-      "href",
-      "/lexicon"
-    );
+    expect(
+      within(nav).queryByRole("link", { name: "Concepts" })
+    ).not.toBeInTheDocument();
   });
 });
 
@@ -75,13 +79,16 @@ describe("LexiconPageContent", () => {
     expect(within(rows[1]!).getByText("(plural)")).toBeInTheDocument();
     expect(
       within(rows[1]!).getByRole("link", { name: "chicken thigh" })
-    ).toHaveAttribute("href", "/concepts/00000000-0000-4000-8000-000000000010");
+    ).toHaveAttribute(
+      "href",
+      "/ingredients?id=00000000-0000-4000-8000-000000000010"
+    );
     expect(within(rows[2]!).getByText("color: green")).toBeInTheDocument();
     expect(
       within(rows[2]!)
         .getAllByRole("link")
         .map((link) => link.getAttribute("href"))
-    ).toEqual([expect.stringMatching(/^\/lexicon\//)]);
+    ).toEqual([expect.stringMatching(/^\/teach\/lexicon\//)]);
     expect(within(rows[2]!).getByText("proposed")).toBeInTheDocument();
   });
 
@@ -92,21 +99,23 @@ describe("LexiconPageContent", () => {
       )
     );
     const roles = screen.getByRole("navigation", { name: "Lexicon role" });
-    expect(within(roles).getByRole("link", { name: "Foods" })).toHaveAttribute(
+    expect(
+      within(roles).getByRole("link", { name: "Ingredients" })
+    ).toHaveAttribute(
       "aria-current",
       "page"
     );
     expect(
       within(roles).getByRole("link", { name: "Attributes" })
-    ).toHaveAttribute("href", "/lexicon?query=chick&role=ATTRIBUTE");
+    ).toHaveAttribute("href", "/teach/lexicon?query=chick&role=ATTRIBUTE");
     expect(within(roles).getByRole("link", { name: "All" })).toHaveAttribute(
       "href",
-      "/lexicon?query=chick"
+      "/teach/lexicon?query=chick"
     );
     const pages = screen.getByRole("navigation", { name: "Lexicon pages" });
     expect(within(pages).getByRole("link", { name: /next/i })).toHaveAttribute(
       "href",
-      "/lexicon?query=chick&role=FOOD&page=2"
+      "/teach/lexicon?query=chick&role=FOOD&page=2"
     );
   });
 
@@ -121,7 +130,7 @@ describe("LexiconPageContent", () => {
     fireEvent.submit(
       screen.getByLabelText("Search the lexicon").closest("form")!
     );
-    expect(push).toHaveBeenCalledWith("/lexicon?query=thigh&role=FOOD");
+    expect(push).toHaveBeenCalledWith("/teach/lexicon?query=thigh&role=FOOD");
   });
 
   it("says so when nothing matches", () => {

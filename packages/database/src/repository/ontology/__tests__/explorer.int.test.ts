@@ -93,7 +93,7 @@ describe.skipIf(!hasTestDatabase)("corpus explorer (integration)", () => {
       fixture<{ entries: ModifierSeedEntry[] }>("modifiers.seed.json").entries
     );
     await seedStarterFoods(
-      fixture<StarterFoodsSeed>("starter-foods.seed.json")
+      fixture<StarterFoodsSeed>("starter-foods.test.json")
     );
     chicken = await conceptId("chicken");
     chickenThigh = await conceptId("chicken-thigh");

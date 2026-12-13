@@ -72,7 +72,7 @@ describe("LexiconEntryPageContent", () => {
     ).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "chicken thigh" })).toHaveAttribute(
       "href",
-      "/concepts/c1"
+      "/ingredients?id=c1"
     );
     expect(screen.getByText(/Added in revision 3/)).toBeInTheDocument();
     expect(
@@ -164,7 +164,7 @@ describe("UnknownExpressionsPageContent", () => {
     expect(
       within(row).getByRole("link", { name: "calamansi juice" })
     ).toHaveAttribute("href", "/teach/d1");
-    expect(row).toHaveTextContent("unknown food34");
+    expect(row).toHaveTextContent("unknown ingredient34");
     expect(screen.getByRole("link", { name: "All" })).toHaveAttribute(
       "aria-current",
       "page"
@@ -185,9 +185,11 @@ describe("UnknownExpressionsPageContent", () => {
       target: { value: "s1" },
     });
     expect(push).toHaveBeenCalledWith(
-      "/lexicon/unknown?type=UNKNOWN_FOOD_PHRASE&source=s1"
+      "/teach/lexicon/unknown?type=UNKNOWN_FOOD_PHRASE&source=s1"
     );
-    expect(screen.getByRole("link", { name: "Unknown foods" })).toHaveAttribute(
+    expect(
+      screen.getByRole("link", { name: "Unknown ingredients" })
+    ).toHaveAttribute(
       "aria-current",
       "page"
     );
@@ -202,9 +204,9 @@ describe("UnknownExpressionsPageContent", () => {
       />
     );
     expect(screen.getByText("Nothing to review here.")).toBeInTheDocument();
-    expect(unknownExpressionsHref(null, undefined)).toBe("/lexicon/unknown");
+    expect(unknownExpressionsHref(null, undefined)).toBe("/teach/lexicon/unknown");
     expect(unknownExpressionsHref("AMBIGUOUS_MATCH", "s1", 3)).toBe(
-      "/lexicon/unknown?type=AMBIGUOUS_MATCH&source=s1&page=3"
+      "/teach/lexicon/unknown?type=AMBIGUOUS_MATCH&source=s1&page=3"
     );
   });
 });
@@ -235,18 +237,18 @@ describe("LexiconPageContent explorer links", () => {
     );
     expect(screen.getByRole("link", { name: "icing sugar" })).toHaveAttribute(
       "href",
-      "/lexicon/e1"
+      "/teach/lexicon/e1"
     );
     expect(screen.getByRole("link", { name: "A to Z" })).toHaveAttribute(
       "href",
-      "/lexicon"
+      "/teach/lexicon"
     );
-    expect(screen.getByRole("link", { name: "Foods" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "Ingredients" })).toHaveAttribute(
       "href",
-      "/lexicon?role=FOOD&newest=1"
+      "/teach/lexicon?role=FOOD&newest=1"
     );
     expect(
       screen.getByRole("link", { name: "Unknown expressions" })
-    ).toHaveAttribute("href", "/lexicon/unknown");
+    ).toHaveAttribute("href", "/teach/lexicon/unknown");
   });
 });

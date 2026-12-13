@@ -42,7 +42,7 @@ const modifiers = fixture<{ entries: ModifierSeedEntry[] }>(
   "modifiers.seed.json"
 ).entries;
 const starterFoods = withReviewQueue(
-  fixture<StarterFoodsSeed>("starter-foods.seed.json")
+  fixture<StarterFoodsSeed>("starter-foods.test.json")
 );
 
 async function seedKnowledge() {
@@ -186,5 +186,68 @@ describe.skipIf(!hasTestDatabase)("cleanupAllData (integration)", () => {
 
     await seedKnowledge();
     expect(await prisma.foodConcept.count()).toBe(concepts);
+  });
+
+  it("with includeOntology and preserveApproved keeps verified concepts and vocabulary", async () => {
+    const verifiedBefore = await prisma.foodConcept.count({
+      where: { status: "VERIFIED" },
+    });
+    const proposedBefore = await prisma.foodConcept.count({
+      where: { status: "PROPOSED" },
+    });
+    const attributeDefinitions = await prisma.attributeDefinition.count();
+    const preparations = await prisma.preparationOperation.count();
+    const revision = await getCurrentRevision();
+    expect(verifiedBefore).toBeGreaterThan(0);
+    expect(proposedBefore).toBeGreaterThan(0);
+
+    const drumstick = await prisma.foodConcept.findFirstOrThrow({
+      where: { canonicalName: "chicken drumstick", status: "VERIFIED" },
+      select: { id: true },
+    });
+    const drumstickEntries = await prisma.lexiconEntry.count({
+      where: { conceptId: drumstick.id },
+    });
+    expect(drumstickEntries).toBeGreaterThan(0);
+
+    const { deletedCounts } = await cleanupAllData({
+      includeOntology: true,
+      preserveApproved: true,
+    });
+
+    expect(deletedCounts.concepts).toBe(proposedBefore);
+    expect(deletedCounts.attributeDefinitions).toBe(0);
+    expect(deletedCounts.preparations).toBe(0);
+    expect(deletedCounts.decisions).toBe(1);
+    expect(deletedCounts.legacyMappings).toBe(1);
+    expect(deletedCounts.healthSnapshots).toBe(1);
+    // Drumsticks category points at the approved concept, so it stays.
+    expect(deletedCounts.conceptCategories).toBe(0);
+
+    expect(await prisma.foodConcept.count({ where: { status: "VERIFIED" } })).toBe(
+      verifiedBefore
+    );
+    expect(await prisma.foodConcept.count({ where: { status: "PROPOSED" } })).toBe(
+      0
+    );
+    expect(
+      await prisma.lexiconEntry.count({ where: { conceptId: drumstick.id } })
+    ).toBe(drumstickEntries);
+    expect(await prisma.attributeDefinition.count()).toBe(attributeDefinitions);
+    expect(await prisma.preparationOperation.count()).toBe(preparations);
+    expect(await prisma.lexiconDecision.count()).toBe(0);
+    expect(await prisma.discovery.count()).toBe(0);
+    expect(await prisma.legacyIngredientMapping.count()).toBe(0);
+    expect(await prisma.corpusHealthSnapshot.count()).toBe(0);
+    expect(await prisma.category.count({ where: { kind: "CONCEPT" } })).toBe(1);
+    expect(await prisma.user.count()).toBe(1);
+
+    const reset = await prisma.lexiconRevision.findFirstOrThrow({
+      orderBy: { id: "desc" },
+    });
+    expect(reset).toMatchObject({
+      id: revision + 1,
+      reason: "reset:ontology:preserve-approved",
+    });
   });
 });

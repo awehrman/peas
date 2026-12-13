@@ -1,4 +1,3 @@
-"use client";
 
 import type { ReactNode } from "react";
 
@@ -77,7 +76,7 @@ const READING_TERMS: Term[] = [
     id: "grammar",
     term: "Grammar",
     definition:
-      "The rules that find a line's shape: amounts, ranges, units, packages, parentheses, the comma before preparation notes, and lines with several ingredients. It contains no food words; those come from the lexicon. Grammar changes are reviewed code, versioned as the parser version.",
+      "The rules that find a line's shape: amounts, ranges, units, packages, parentheses, the comma before preparation notes, and lines with several ingredients. It contains no food words; those come from the lexicon. Grammar changes are reviewed code, versioned as the parser version. The unit table itself is teachable on /teach/units.",
   },
   {
     id: "quantity",
@@ -89,7 +88,7 @@ const READING_TERMS: Term[] = [
     id: "unit",
     term: "Unit",
     definition:
-      "A measure the grammar knows: mass (g, lb), volume (cup, tbsp), count (clove, sprig, rack), length (inch), or package (can, jar). Units are code, not lexicon entries, because their meaning matters for conversion.",
+      "A measure the grammar knows: mass (g, lb), volume (cup, tbsp), count (clove, sprig, rack, pat), length (inch), or package (can, jar). Units are teachable structural vocabulary (not food lexicon entries) because their meaning matters for conversion. Add units and choose display spellings under Teach → Units; alias changes reparse matching lines.",
   },
   {
     id: "segment",
@@ -101,7 +100,7 @@ const READING_TERMS: Term[] = [
     id: "mention",
     term: "Mention",
     definition:
-      "One ingredient read from one line (one segment, or one part of it): its quantity, its words, the concept it resolved to, and the versions that produced it. Editing knowledge rereads the mentions it affects.",
+      "One ingredient read from one line (one segment, or one part of it): its quantity, its words, the catalog ingredient it resolved to, and the versions that produced it. Editing knowledge rereads the mentions it affects.",
   },
   {
     id: "structural-pattern",
@@ -115,9 +114,9 @@ const READING_TERMS: Term[] = [
 const KNOWLEDGE_TERMS: Term[] = [
   {
     id: "concept",
-    term: "Concept",
+    term: "Ingredient",
     definition:
-      "A food identity, such as chicken thigh or granny smith apple. A concept has one main name but no spellings of its own; every way of writing it is a lexicon entry. Proposed concepts wait for approval; verified ones are used for imports; merged ones point at the concept that replaced them.",
+      "A catalog identity on the Ingredients page (stored as a FoodConcept in the database), such as chicken thigh or granny smith apple. Parts are ingredients too: thyme leaves is part of thyme, venison backstrap is part of venison. An ingredient has one main name but no spellings of its own; every way of writing it is a lexicon entry. Teaching or adding one starts it proposed (needs review) while its names resolve on notes and imports right away; approving only marks the ingredient as reviewed. Merged ones point at the ingredient that replaced them. You can create a part and its parent in one teach when the parent does not exist yet.",
   },
   {
     id: "lexicon",
@@ -129,18 +128,25 @@ const KNOWLEDGE_TERMS: Term[] = [
     id: "entry",
     term: "Lexicon entry",
     definition:
-      'One piece of text, the role it plays, and what it means. The same text can have several entries: "green" is both color green and ripeness unripe. Active entries are used for imports, proposed ones only when exploring, retired ones not at all.',
-    example: '"chicken thighs" is a food name (plural) for chicken thigh',
+      'One piece of text, the role it plays, and what it means. The same text can have several entries when meanings differ: "green" is both color green and ripeness unripe. Preparations, degrees, measure words, instructions, and comments allow only one active meaning per spelling—delete or edit the existing one first. Ingredient names become active as soon as the ingredient exists (even while it still needs review). Other proposed modifiers are exploratory-only until taught or activated; retired ones are not used at all.',
+    example: '"chicken thighs" is an ingredient name (plural) for chicken thigh',
   },
   {
     id: "role",
     term: "Role",
     definition: (
       <>
-        What an entry does in a line: a <strong>food name</strong> points at a
-        concept; an <strong>attribute</strong> describes the food (boneless,
-        whole); a <strong>preparation</strong> is something done to it (diced,
-        minced); a <strong>degree</strong> says how much (finely, roughly); a{" "}
+        What an entry does in a line: an <strong>ingredient name</strong> points at an
+        ingredient (including parts like leaves or thigh—see{" "}
+        <a
+          href="#concept-or-attribute"
+          className="text-primary underline underline-offset-2"
+        >
+          Ingredient or attribute?
+        </a>
+        ); an <strong>attribute</strong> describes the ingredient (boneless, fresh);
+        a <strong>preparation</strong> is something done to it (diced, minced); a{" "}
+        <strong>degree</strong> says how much (finely, roughly); a{" "}
         <strong>measure word</strong> qualifies the amount (heaping, packed); an{" "}
         <strong>instruction</strong> is a note for the cook (divided, to serve).
       </>
@@ -150,31 +156,50 @@ const KNOWLEDGE_TERMS: Term[] = [
     id: "kind",
     term: "Kind of name",
     definition:
-      "How a food name relates to its concept: the main name, a plural, an alternate name, a regional name, an abbreviation, or a spelling variant.",
+      "How a written name relates to its ingredient: the main name, a plural, an alternate name, a regional name, an abbreviation, or a spelling variant.",
   },
   {
     id: "attribute",
     term: "Attribute",
     definition:
-      'A dimension and one of its values, such as bone: boneless or fat content: whole. A dimension applies to some concepts and everything under them (bone applies to chicken, so to chicken thigh too), which is how Peas knows "whole" means fat content for milk but form for peppercorns.',
+      'A property of an ingredient, not a different ingredient: a dimension and one of its values, such as bone: boneless, preservation: fresh, or fat content: whole. Form is processing shape (ground, powdered, flaked)—not plant parts or meat cuts. A dimension applies to some ingredients and everything under them (bone applies to chicken, so to chicken thigh too), which is how Peas knows "whole" means fat content for milk but form for peppercorns.',
   },
   {
     id: "relationship",
     term: "Relationship",
     definition:
-      "How two concepts connect: is a kind of (kosher salt and salt), is part of (chicken thigh and chicken), is made from (buttermilk and milk), or is processed from (canned tomatoes and tomato). Relationships carry attributes and classifications down to more specific foods.",
+      "How two ingredients connect: is a kind of (kosher salt and salt; LA-style short ribs and short rib), is part of (chicken thigh and chicken; thyme leaves and thyme), is made from (buttermilk and milk), or is processed from (canned tomatoes and tomato). Relationships carry attributes and classifications down to more specific ingredients.",
+  },
+  {
+    id: "line-kind",
+    term: "Line kind",
+    definition: (
+      <>
+        Where a line belongs on the note: an ingredient, an instruction step, a
+        section heading, a note, or other. Misfiled lines can be moved between
+        ingredient and instruction lists from the note or from Structure review;
+        becoming an ingredient parses and resolves the line. See{" "}
+        <AppLink
+          href="/teach/parsing"
+          className="text-primary underline underline-offset-2"
+        >
+          How parsing works
+        </AppLink>{" "}
+        for the blank-line rule and examples.
+      </>
+    ),
   },
   {
     id: "classification",
     term: "Classification",
     definition:
-      "A yes, no, or unknown fact about a concept: a food group (dairy), an allergen (gluten), a dietary property, or a category. Most are inherited through relationships; a value set on the concept itself wins over an inherited one.",
+      "A yes, no, or unknown fact about an ingredient: a food group (dairy), an allergen (gluten), a dietary property, or a category. Most are inherited through relationships; a value set on the ingredient itself wins over an inherited one.",
   },
   {
     id: "tag-substitution",
     term: "Tags and substitutions",
     definition:
-      "Free labels for organizing concepts (pantry, baking), and other concepts that can stand in for one, with an optional ratio. Neither changes how lines are read.",
+      "Free labels for organizing ingredients (pantry, baking), and other ingredients that can stand in for one, with an optional ratio. Neither changes how lines are read.",
   },
 ];
 
@@ -183,19 +208,19 @@ const REVIEW_TERMS: Term[] = [
     id: "resolution",
     term: "Resolution status",
     definition:
-      "How sure Peas is about a mention: auto-resolved (one fully explained reading), needs review (a food was found but something is unknown or ambiguous), unresolved (no food recognized), or verified (a person confirmed it; never changed automatically).",
+      "How sure Peas is about a mention: auto-resolved (one fully explained reading), needs review (an ingredient was found but something is unknown or ambiguous), unresolved (no ingredient recognized), or verified (a person confirmed it; never changed automatically).",
   },
   {
     id: "discovery",
     term: "Review card",
     definition:
-      "Something worth teaching Peas, collected from many lines: an unknown food phrase, an unknown word, an ambiguous match, a relationship suggestion, or a structural pattern. Cards are ranked by how many notes they affect.",
+      "Something worth teaching Peas, collected from many lines: an unknown ingredient phrase, an unknown word, an ambiguous match, a relationship suggestion, or a structural pattern. Cards are ranked by how many notes they affect.",
   },
   {
     id: "decision",
     term: "Decision",
     definition:
-      "A reviewed change to knowledge, such as mapping a phrase to a concept, editing a concept's names, or retiring a lexicon entry. Every decision is recorded and can be reverted.",
+      "A reviewed change to knowledge, such as mapping a phrase to an ingredient, editing an ingredient's names, or retiring a lexicon entry. Every decision is recorded and can be reverted.",
   },
   {
     id: "revision",
@@ -207,7 +232,38 @@ const REVIEW_TERMS: Term[] = [
     id: "impact",
     term: "Impact preview",
     definition:
-      "What a change would do before it is saved: how many stored mentions would read differently, with before and after examples. Editing a concept or a lexicon entry asks for confirmation when anything would change.",
+      "What a change would do before it is saved: how many stored mentions would read differently, with before and after examples. Editing an ingredient or a lexicon entry asks for confirmation when anything would change.",
+  },
+];
+
+const CONCEPT_OR_ATTRIBUTE_EXAMPLES: { label: string; detail: string }[] = [
+  {
+    label: "Ingredient (part)",
+    detail:
+      "thyme leaves → part of thyme; basil leaves → part of basil; garlic clove → part of garlic",
+  },
+  {
+    label: "Ingredient (cut)",
+    detail:
+      "venison backstrap → part of venison; chicken thigh → part of chicken; beef short rib → part of beef",
+  },
+  {
+    label: "Ingredient (kind)",
+    detail: "LA-style short ribs → is a kind of short rib; kosher salt → is a kind of salt",
+  },
+  {
+    label: "Part / product word",
+    detail:
+      "zest, juice, peel, leaves, thigh—compose with a source (orange + zest → orange zest). Teach as Part / product word, not as an attribute.",
+  },
+  {
+    label: "Attribute",
+    detail: "boneless, skinless, fresh, dried, ground, large—properties of an ingredient already named",
+  },
+  {
+    label: "Not an attribute",
+    detail:
+      "leaves, thigh, zest, backstrap, short rib—these name the ingredient (or part). Do not invent form:leaves.",
   },
 ];
 
@@ -312,7 +368,7 @@ function Walkthrough(): ReactNode {
         <RoleLegend />
         <p className="text-sm text-greyscale-700">
           Lexicon entries name the words: <strong>boneless</strong> is an
-          attribute, <strong>chicken thighs</strong> a food name (the plural of
+          attribute, <strong>chicken thighs</strong> an ingredient name (the plural of
           chicken thigh), <strong>finely</strong> a degree, and{" "}
           <strong>diced</strong> a preparation. A word the lexicon doesn&apos;t
           know stays in the line as unknown, so nothing is guessed or dropped.
@@ -340,19 +396,19 @@ function Walkthrough(): ReactNode {
       </Step>
       <Step number={6} title="Decide the meaning (resolver)">
         <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-sm">
-          <dt className="font-semibold">Concept</dt>
+          <dt className="font-semibold">Ingredient</dt>
           <dd>
             chicken thigh, through the plural name &ldquo;chicken thighs&rdquo;
           </dd>
           <dt className="font-semibold">Attribute</dt>
           <dd>bone: boneless (bone applies to chicken and its parts)</dd>
           <dt className="font-semibold">Preparation</dt>
-          <dd>dice, finely, after the food</dd>
+          <dd>dice, finely, after the ingredient</dd>
           <dt className="font-semibold">Status</dt>
           <dd>auto-resolved: one reading, every word explained</dd>
         </dl>
         <p className="text-sm text-greyscale-700">
-          The rightmost food name is the head; every other word gets the role
+          The rightmost ingredient name is the head; every other word gets the role
           that fits it best. Had a word been unknown, the mention would need
           review instead.
         </p>
@@ -367,16 +423,16 @@ function Walkthrough(): ReactNode {
           >
             review queue
           </AppLink>
-          . Answering a card, or editing a{" "}
+          . Answering a card, or editing an{" "}
           <AppLink
-            href="/concepts"
+            href="/ingredients"
             className="text-primary underline underline-offset-2"
           >
-            concept
+            ingredient
           </AppLink>{" "}
           or a{" "}
           <AppLink
-            href="/lexicon"
+            href="/teach/lexicon"
             className="text-primary underline underline-offset-2"
           >
             lexicon entry
@@ -454,10 +510,18 @@ export function GlossaryPageContent(): ReactNode {
             href="#concept"
             className="text-primary underline underline-offset-2"
           >
-            concept
+            ingredient
           </a>{" "}
-          the line means. Teaching Peas changes the lexicon and the concepts;
-          the grammar only changes through reviewed code.
+          the line means. Teaching Peas changes the lexicon and the ingredients;
+          the grammar only changes through reviewed code. For ingredient vs
+          instruction filing and more examples, see{" "}
+          <AppLink
+            href="/teach/parsing"
+            className="text-primary underline underline-offset-2"
+          >
+            How parsing works
+          </AppLink>
+          .
         </p>
       </header>
 
@@ -486,6 +550,38 @@ export function GlossaryPageContent(): ReactNode {
 
       <TermList title="Reading a line" terms={READING_TERMS} />
       <TermList title="Knowledge" terms={KNOWLEDGE_TERMS} />
+      <section
+        id="concept-or-attribute"
+        aria-labelledby="glossary-concept-or-attribute"
+        className="flex flex-col gap-3"
+      >
+        <h2
+          id="glossary-concept-or-attribute"
+          className="text-xl font-semibold text-greyscale-900"
+        >
+          Ingredient or attribute?
+        </h2>
+        <p className="text-sm text-greyscale-700">
+          Ask whether the words name <strong>which ingredient</strong> it is, or{" "}
+          <strong>what kind of that ingredient</strong> it is. Parts and cuts are
+          ingredients linked with &quot;is part of.&quot; Styles and kinds use
+          &quot;is a kind of.&quot; Only shared properties (bone, skin, fresh,
+          ground, size) are attributes.
+        </p>
+        <ul className="flex flex-col gap-2 text-sm text-greyscale-800">
+          {CONCEPT_OR_ATTRIBUTE_EXAMPLES.map((item) => (
+            <li
+              key={item.label}
+              className="rounded-md border border-greyscale-200 bg-greyscale-50 px-3 py-2"
+            >
+              <span className="font-medium text-greyscale-900">
+                {item.label}:{" "}
+              </span>
+              {item.detail}
+            </li>
+          ))}
+        </ul>
+      </section>
       <TermList title="Reviewing" terms={REVIEW_TERMS} />
     </article>
   );

@@ -8,10 +8,11 @@ import {
   SearchConceptsDocument,
   StartReparseDocument,
   TakeHealthSnapshotDocument,
+  VocabularyDocument,
 } from "~/graphql/generated";
 import { useMutationAction } from "~/lib/apollo/cache-coordinator-provider";
 
-import { useCallback } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import type { ApolloClient } from "@apollo/client";
 import { useApolloClient } from "@apollo/client/react";
@@ -20,6 +21,7 @@ import type {
   ConceptRef,
   DecisionPayload,
   DecisionPreview,
+  TeachVocabulary,
 } from "@peas/features";
 
 /** Impact of a decision without applying it; never cached, since every option change asks again. */
@@ -48,6 +50,41 @@ export async function searchConcepts(
   return data?.searchConcepts ?? [];
 }
 
+export async function loadVocabulary(
+  client: ApolloClient
+): Promise<TeachVocabulary> {
+  const { data, error } = await client.query({
+    query: VocabularyDocument,
+    fetchPolicy: "cache-first",
+  });
+  if (!data?.vocabulary)
+    throw error ?? new Error("Could not load vocabulary");
+  return data.vocabulary;
+}
+
+/** Loads teach vocabulary once for note/lexicon labeling UIs. */
+export function useVocabulary(enabled: boolean): TeachVocabulary | null {
+  const client = useApolloClient();
+  const [vocabulary, setVocabulary] = useState<TeachVocabulary | null>(null);
+
+  useEffect(() => {
+    if (!enabled) return;
+    let cancelled = false;
+    void loadVocabulary(client)
+      .then((next) => {
+        if (!cancelled) setVocabulary(next);
+      })
+      .catch(() => {
+        if (!cancelled) setVocabulary(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [client, enabled]);
+
+  return vocabulary;
+}
+
 /** What the review screens show after a decision is applied. */
 export function toApplyDecisionResult(
   data: ApplyDecisionMutation
@@ -57,6 +94,7 @@ export function toApplyDecisionResult(
     mentionsUpdated: data.applyDecision.mentionsUpdated ?? 0,
     needsBackgroundReinterpret: data.applyDecision.needsBackgroundReinterpret,
     reinterpretCommand: data.applyDecision.reinterpretCommand ?? null,
+    decisionId: data.applyDecision.decisionId ?? null,
   };
 }
 

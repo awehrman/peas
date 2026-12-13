@@ -1,9 +1,11 @@
 import { getAttributeVocabulary } from "./attributes.js";
 import type { DbClient } from "./helpers.js";
+import { loadActiveUnitDefinitions } from "./measure-units.js";
 import { getCurrentRevision } from "./revision.js";
 
 import {
   ResolutionSchema,
+  UNIT_TABLE,
   type ResolverContext,
   type ResolverSnapshot,
   buildResolverContext,
@@ -32,6 +34,7 @@ export async function loadResolverSnapshot(
     applicability,
     conceptAttributes,
     verified,
+    units,
   ] = await Promise.all([
     getCurrentRevision(db),
     db.lexiconEntry.findMany({
@@ -69,6 +72,7 @@ export async function loadResolverSnapshot(
       where: { verifiedAt: { not: null }, conceptId: { not: null } },
       select: { conceptId: true, resolution: true },
     }),
+    loadActiveUnitDefinitions(db).catch(() => [] as typeof UNIT_TABLE),
   ]);
 
   const phraseByEntry = new Map(
@@ -117,6 +121,8 @@ export async function loadResolverSnapshot(
     applicability,
     conceptAttributes,
     priorVerifiedShare,
+    // Fall back to the builtin table until seedMeasureUnits has run.
+    units: units.length > 0 ? units : UNIT_TABLE,
   };
 }
 

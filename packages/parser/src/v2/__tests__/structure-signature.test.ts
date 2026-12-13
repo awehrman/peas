@@ -75,6 +75,15 @@ describe("structuralIssue", () => {
       expect(structuralIssue(parse(line))).toBeNull();
   });
 
+  it("no longer flags yield-from lines parser 2.3.0 learned", () => {
+    for (const line of [
+      "Juice of 1 lemon",
+      "Zest and juice of 1 orange",
+      "Finely grated zest of 1 orange",
+    ])
+      expect(structuralIssue(parse(line))).toBeNull();
+  });
+
   it("no longer flags the measure ranges, compound measures, counted unspecified amounts, and units parser 2.2.0 learned", () => {
     for (const line of [
       "800g–1kg (1lb 12oz–2lb 4oz) bone-in venison shoulder",

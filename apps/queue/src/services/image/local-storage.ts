@@ -48,6 +48,30 @@ export function getLocalImageUrl(filePath: string): string {
   return `${baseUrl}/${encodedPath}`;
 }
 
-function toSafePathSegment(value: string): string {
+/** Strip path separators and other unsafe chars so a value can be a single path segment. */
+export function toSafePathSegment(value: string): string {
   return value.replace(/[^A-Za-z0-9_-]/g, "_") || "unknown";
+}
+
+/**
+ * Basename-only filename safe for disk under an upload root.
+ * Keeps letters, digits, `.`, `_`, `-` so extensions survive; strips path tricks.
+ */
+export function toSafeUploadFilename(originalname: string): string {
+  const base = path.basename(originalname);
+  if (!base || base === "." || base === "..") return "upload.bin";
+  const cleaned = base.replace(/[^A-Za-z0-9._-]/g, "_").replace(/^\.+/, "");
+  if (!cleaned || cleaned === "." || cleaned === "..") return "upload.bin";
+  return cleaned;
+}
+
+/** Resolve `target` and ensure it stays under `root` (both absolute). */
+export function assertPathInsideRoot(root: string, target: string): string {
+  const resolvedRoot = path.resolve(root);
+  const resolvedTarget = path.resolve(target);
+  const relative = path.relative(resolvedRoot, resolvedTarget);
+  if (relative.startsWith("..") || path.isAbsolute(relative)) {
+    throw new Error(`Path escapes upload root: ${target}`);
+  }
+  return resolvedTarget;
 }

@@ -30,7 +30,8 @@ import {
   getDiscoveryDetail,
   getDiscoveryQueue,
   getMentionDetail,
-  getMentionDetailsForLine,
+  getMentionDetailsForLines,
+  getOpenDiscoveryIdsForMentions,
   listConcepts,
   listLexiconEntries,
   loadResolverSnapshot,
@@ -349,8 +350,15 @@ export const TeachQuery: Pick<
 
   mention: async (_parent, { id }, context) => {
     requireViewer(context);
-    const detail = await getMentionDetail(idSchema.parse(id));
-    return detail ? mentionView(detail, await currentResolverContext()) : null;
+    const mentionId = idSchema.parse(id);
+    const detail = await getMentionDetail(mentionId);
+    if (!detail) return null;
+    const openIds = await getOpenDiscoveryIdsForMentions([mentionId]);
+    return mentionView(
+      detail,
+      await currentResolverContext(),
+      openIds.get(mentionId) ?? null
+    );
   },
 };
 
@@ -523,10 +531,70 @@ export const teachTypeResolvers: Pick<
 
   IngredientLine: {
     mentions: async (parent) => {
-      const details = await getMentionDetailsForLine(parent.id);
+      const details = await loadMentionsForLine(parent.id);
       if (details.length === 0) return [];
-      const resolverContext = await currentResolverContext();
-      return details.map((detail) => mentionView(detail, resolverContext));
+      const [resolverContext, openIds] = await Promise.all([
+        currentResolverContext(),
+        getOpenDiscoveryIdsForMentions(details.map((detail) => detail.id)),
+      ]);
+      return details.map((detail) =>
+        mentionView(
+          detail,
+          resolverContext,
+          openIds.get(detail.id) ?? null
+        )
+      );
     },
   },
 };
+
+/** Micro-batch IngredientLine.mentions within a single event-loop turn. */
+type MentionDetails = Awaited<
+  ReturnType<typeof getMentionDetailsForLines>
+> extends Map<string, infer V>
+  ? V
+  : never;
+
+interface MentionWaiter {
+  resolve: (value: MentionDetails) => void;
+  reject: (reason: unknown) => void;
+}
+
+const pendingMentionLineIds = new Set<string>();
+const mentionWaiters = new Map<string, MentionWaiter[]>();
+let mentionFlushScheduled = false;
+
+function loadMentionsForLine(lineId: string): Promise<MentionDetails> {
+  return new Promise((resolve, reject) => {
+    const waiters = mentionWaiters.get(lineId) ?? [];
+    waiters.push({ resolve, reject });
+    mentionWaiters.set(lineId, waiters);
+    pendingMentionLineIds.add(lineId);
+    if (mentionFlushScheduled) return;
+    mentionFlushScheduled = true;
+    queueMicrotask(() => {
+      void flushMentionBatch();
+    });
+  });
+}
+
+async function flushMentionBatch(): Promise<void> {
+  mentionFlushScheduled = false;
+  const ids = [...pendingMentionLineIds];
+  pendingMentionLineIds.clear();
+  try {
+    const byLine = await getMentionDetailsForLines(ids);
+    for (const id of ids) {
+      const waitersForId = mentionWaiters.get(id) ?? [];
+      mentionWaiters.delete(id);
+      const value = byLine.get(id) ?? [];
+      for (const waiter of waitersForId) waiter.resolve(value);
+    }
+  } catch (error) {
+    for (const id of ids) {
+      const waitersForId = mentionWaiters.get(id) ?? [];
+      mentionWaiters.delete(id);
+      for (const waiter of waitersForId) waiter.reject(error);
+    }
+  }
+}

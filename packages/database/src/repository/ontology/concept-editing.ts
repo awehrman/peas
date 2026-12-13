@@ -1,6 +1,9 @@
 import { type DbClient, OntologyError } from "./helpers.js";
+import { setClassification } from "./classifications.js";
 
 import { prisma } from "../../client.js";
+
+const CATEGORY_PREFIX = "CATEGORY:";
 
 /**
  * Removes an explicit classification. Inherited values from parents still apply.
@@ -55,6 +58,104 @@ export async function setConceptTags(
     select: { tags: { select: { name: true }, orderBy: { name: "asc" } } },
   });
   return updated.tags.map((tag) => tag.name);
+}
+
+/**
+ * Unions manual IngredientTag rows and MANUAL CATEGORY classifications between
+ * two related foods (dietary tags stay computed and are not copied).
+ *
+ * @example
+ * await shareManualTagsAndCategories(tx, backstrapId, venisonId)
+ */
+export async function shareManualTagsAndCategories(
+  tx: DbClient,
+  conceptIdA: string,
+  conceptIdB: string
+): Promise<void> {
+  if (conceptIdA === conceptIdB) return;
+  const [a, b] = await Promise.all([
+    tx.foodConcept.findUnique({
+      where: { id: conceptIdA },
+      select: {
+        tags: { select: { id: true } },
+        classifications: {
+          where: { kind: "CATEGORY", value: "TRUE", source: "MANUAL" },
+          select: { key: true },
+        },
+      },
+    }),
+    tx.foodConcept.findUnique({
+      where: { id: conceptIdB },
+      select: {
+        tags: { select: { id: true } },
+        classifications: {
+          where: { kind: "CATEGORY", value: "TRUE", source: "MANUAL" },
+          select: { key: true },
+        },
+      },
+    }),
+  ]);
+  if (!a || !b) return;
+
+  const tagIds = [
+    ...new Set([...a.tags, ...b.tags].map((tag) => tag.id)),
+  ].map((id) => ({ id }));
+  const categoryKeys = [
+    ...new Set([
+      ...a.classifications.map((row) => row.key),
+      ...b.classifications.map((row) => row.key),
+    ]),
+  ];
+
+  await Promise.all([
+    tx.foodConcept.update({
+      where: { id: conceptIdA },
+      data: { tags: { set: tagIds } },
+    }),
+    tx.foodConcept.update({
+      where: { id: conceptIdB },
+      data: { tags: { set: tagIds } },
+    }),
+  ]);
+
+  for (const conceptId of [conceptIdA, conceptIdB]) {
+    for (const key of categoryKeys) {
+      if (!key.startsWith(CATEGORY_PREFIX)) continue;
+      await setClassification(tx, {
+        conceptId,
+        kind: "CATEGORY",
+        key,
+        value: "TRUE",
+        source: "MANUAL",
+      });
+    }
+  }
+}
+
+/**
+ * Copies this food's manual tags and categories onto every non-deprecated
+ * related food (and pulls theirs back), so linked concepts stay aligned.
+ */
+export async function syncManualTagsAndCategoriesWithRelated(
+  conceptId: string,
+  db: DbClient = prisma
+): Promise<void> {
+  const edges = await db.foodRelationship.findMany({
+    where: {
+      status: { not: "DEPRECATED" },
+      OR: [{ sourceId: conceptId }, { targetId: conceptId }],
+    },
+    select: { sourceId: true, targetId: true },
+  });
+  const relatedIds = [
+    ...new Set(
+      edges.map((edge) =>
+        edge.sourceId === conceptId ? edge.targetId : edge.sourceId
+      )
+    ),
+  ];
+  for (const relatedId of relatedIds)
+    await shareManualTagsAndCategories(db, conceptId, relatedId);
 }
 
 /**

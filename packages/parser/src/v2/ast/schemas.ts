@@ -35,15 +35,19 @@ export const RationalSchema = z.object({
 });
 
 /**
- * A recognized unit: canonical id, dimension, and where it was written.
+ * A recognized unit: canonical id, preferred display spelling, and where it was written.
  *
  * @example
  * // "1 ½ tbsp. olive oil"
- * { id: "tbsp", dimension: "VOLUME", span: { start: 4, end: 9, text: "tbsp." } }
+ * { id: "tbsp", dimension: "VOLUME", display: "tbsp", span: { start: 4, end: 9, text: "tbsp." } }
+ * // "1 TSP paprika"
+ * { id: "tsp", dimension: "VOLUME", display: "tsp", span: { start: 2, end: 5, text: "TSP" } }
  */
 export const UnitRefSchema = z.object({
   id: z.string().min(1),
   dimension: z.enum(UNIT_DIMENSIONS),
+  /** Optional on stored pre-2.4.0 trees; readers fall back via preferredUnitDisplay(id). */
+  display: z.string().min(1).optional(),
   span: TextSpanSchema,
 });
 
@@ -171,6 +175,12 @@ export const ParentheticalSchema = z.object({
  * // "1 cup milk or cream": the grammar flags the conjunction; the resolver later decides whether it names two foods
  * { phrase: [UNKNOWN "milk", UNKNOWN "or", UNKNOWN "cream"], coordination: { conjunction: "or", confirmed: false } }
  */
+export const YieldFromSchema = z.object({
+  quantity: QuantitySchema,
+  phrase: z.array(PhraseItemSchema),
+  span: TextSpanSchema,
+});
+
 export const IngredientSegmentSyntaxSchema = z.object({
   index: z.number().int().nonnegative(),
   span: TextSpanSchema,
@@ -184,6 +194,7 @@ export const IngredientSegmentSyntaxSchema = z.object({
   coordination: z
     .object({ conjunction: TextSpanSchema, confirmed: z.boolean() })
     .optional(),
+  yieldFrom: YieldFromSchema.optional(),
 });
 
 /**

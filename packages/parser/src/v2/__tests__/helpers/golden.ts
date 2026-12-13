@@ -10,6 +10,8 @@ export interface GoldenSegment {
   quantity?: string;
   measurementModifiers?: string;
   phrase: string;
+  /** Source food when the amount is "of N {food}" after the products ("Juice of 1 lemon" → "lemon"). */
+  yieldFrom?: string;
   parentheticals?: string[];
   trailing?: string;
 }
@@ -41,6 +43,9 @@ export function toGolden(syntax: IngredientLineSyntax): GoldenExpectation {
         ? { measurementModifiers: phraseText(segment.measurementModifiers) }
         : {}),
       phrase: phraseText(segment.phrase),
+      ...(segment.yieldFrom?.phrase.length
+        ? { yieldFrom: phraseText(segment.yieldFrom.phrase) }
+        : {}),
       ...(segment.parentheticals.length
         ? {
             parentheticals: segment.parentheticals.map((parenthetical) =>

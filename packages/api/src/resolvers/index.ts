@@ -8,7 +8,13 @@ import {
   lexiconExplorerTypeResolvers,
 } from "./lexicon-explorer";
 import { IngredientMutation, IngredientQuery } from "./ingredients";
+import {
+  MeasureUnitsMutation,
+  MeasureUnitsQuery,
+} from "./measure-units";
 import { Mutation } from "./mutation";
+import { NoteComponentMutation } from "./note-components";
+import { NoteEditingMutation } from "./note-editing";
 import { Query } from "./query";
 import { StructureMutation, StructureQuery } from "./structure";
 import { TeachMutation, TeachQuery, teachTypeResolvers } from "./teach";
@@ -19,6 +25,7 @@ export const resolvers: Resolvers = {
   Query: {
     ...Query,
     ...TeachQuery,
+    ...MeasureUnitsQuery,
     ...CorpusHealthQuery,
     ...ExplorerQuery,
     ...LexiconExplorerQuery,
@@ -30,11 +37,14 @@ export const resolvers: Resolvers = {
   Mutation: {
     ...Mutation,
     ...TeachMutation,
+    ...MeasureUnitsMutation,
     ...ConceptEditingMutation,
     ...IngredientMutation,
     ...GrammarLoopMutation,
     ...ImportIntegrityMutation,
     ...StructureMutation,
+    ...NoteEditingMutation,
+    ...NoteComponentMutation,
   },
   ...teachTypeResolvers,
   ...explorerTypeResolvers,

@@ -7,9 +7,12 @@ import {
 import {
   removeClassification,
   setConceptTags,
+  syncManualTagsAndCategoriesWithRelated,
   setSubstitution,
 } from "./concept-editing.js";
 import { type DbClient, OntologyError } from "./helpers.js";
+import { deprecateLexiconEntries } from "./lexicon.js";
+import { bumpRevision } from "./revision.js";
 
 import {
   type DecisionPayload,
@@ -107,7 +110,7 @@ export interface IngredientCardSummary {
   parentIngredientId: string | null;
   /** Stored properties in effect (explicit or inherited) plus computed dietary tags. */
   properties: IngredientCardProperty[];
-  /** Active lines that mention it. */
+  /** Active note lines that mention it (includes notes not yet promoted to recipes). */
   referenceCount: number;
 }
 
@@ -156,14 +159,38 @@ export interface IngredientCardRecord {
   /** Category names (stored as `CATEGORY:<name>` classifications), alphabetical. */
   categories: string[];
   tags: string[];
+  /** Active note lines that mention it (same filter as `references`). */
   referenceCount: number;
+  /**
+   * True when nothing blocks soft-delete: no active line mentions on any note, and no other non-deprecated food uses it as a base.
+   */
+  canDelete: boolean;
   references: {
     id: string;
     reference: string;
-    noteId: string | null;
+    noteId: string;
     noteTitle: string | null;
+    recipeId: string | null;
+    recipeTitle: string | null;
   }[];
+  /** Notes/recipes whose ingredient blocks define this composed food. */
+  definedIn: {
+    id: string;
+    noteId: string;
+    noteTitle: string | null;
+    recipeId: string | null;
+    recipeTitle: string | null;
+    blockIndex: number;
+  }[];
+  /** Optional whole-recipe formula linked via composedRecipeId. */
+  composedRecipe: { id: string; title: string; noteId: string } | null;
 }
+
+/** Active ingredient lines on non-archived notes (promoted recipes included). */
+const NOTE_MENTION_FILTER = {
+  isActive: true as const,
+  Note: { is: { archivedAt: null } },
+};
 
 function definite(value: string | undefined): "TRUE" | "FALSE" | null {
   return value === "TRUE" || value === "FALSE" ? value : null;
@@ -246,7 +273,10 @@ async function referenceCounts(
   if (ids.length === 0) return new Map();
   const rows = await db.ingredientMention.groupBy({
     by: ["conceptId"],
-    where: { conceptId: { in: [...ids] }, parsedLine: { isActive: true } },
+    where: {
+      conceptId: { in: [...ids] },
+      parsedLine: NOTE_MENTION_FILTER,
+    },
     _count: { _all: true },
   });
   return new Map(rows.map((row) => [row.conceptId ?? "", row._count._all]));
@@ -413,6 +443,23 @@ export async function getIngredientCard(
       canonicalName: true,
       status: true,
       isComposed: true,
+      composedRecipe: {
+        select: { id: true, title: true, noteId: true },
+      },
+      noteComponents: {
+        orderBy: [{ note: { title: "asc" } }, { blockIndex: "asc" }],
+        select: {
+          id: true,
+          blockIndex: true,
+          note: {
+            select: {
+              id: true,
+              title: true,
+              recipe: { select: { id: true, title: true } },
+            },
+          },
+        },
+      },
       entries: {
         where: { role: "FOOD", status: { not: "DEPRECATED" } },
         orderBy: { text: "asc" },
@@ -447,43 +494,59 @@ export async function getIngredientCard(
   });
   if (!concept || concept.status === "DEPRECATED") return null;
 
-  const [referenceCount, mentions, approval] = await Promise.all([
-    db.ingredientMention.count({
-      where: { conceptId: id, parsedLine: { isActive: true } },
-    }),
-    db.ingredientMention.findMany({
-      where: { conceptId: id, parsedLine: { isActive: true } },
-      orderBy: { createdAt: "desc" },
-      take: REFERENCE_LIMIT,
-      select: {
-        id: true,
-        parsedLine: {
-          select: {
-            reference: true,
-            noteId: true,
-            Note: { select: { title: true } },
-          },
+  const [referenceCount, lineMentionCount, dependentCount, mentions, approval] =
+    await Promise.all([
+      db.ingredientMention.count({
+        where: { conceptId: id, parsedLine: NOTE_MENTION_FILTER },
+      }),
+      db.ingredientMention.count({
+        where: { conceptId: id, parsedLine: { isActive: true } },
+      }),
+      db.foodRelationship.count({
+        where: {
+          targetId: id,
+          status: { not: "DEPRECATED" },
+          source: { status: { not: "DEPRECATED" } },
         },
-      },
-    }),
-    db.lexiconDecision.findFirst({
-      where: {
-        type: { in: ["APPROVE_CONCEPT", "CREATE_CONCEPT"] },
-        revertedById: null,
-        OR: [
-          { payload: { path: ["conceptId"], equals: id } },
-          {
-            effects: {
-              path: ["created"],
-              array_contains: [{ table: "FoodConcept", id }],
+      }),
+      db.ingredientMention.findMany({
+        where: { conceptId: id, parsedLine: NOTE_MENTION_FILTER },
+        orderBy: { createdAt: "desc" },
+        take: REFERENCE_LIMIT,
+        select: {
+          id: true,
+          parsedLine: {
+            select: {
+              reference: true,
+              Note: {
+                select: {
+                  id: true,
+                  title: true,
+                  recipe: { select: { id: true, title: true } },
+                },
+              },
             },
           },
-        ],
-      },
-      orderBy: { createdAt: "desc" },
-      select: { createdAt: true },
-    }),
-  ]);
+        },
+      }),
+      db.lexiconDecision.findFirst({
+        where: {
+          type: { in: ["APPROVE_CONCEPT", "CREATE_CONCEPT"] },
+          revertedById: null,
+          OR: [
+            { payload: { path: ["conceptId"], equals: id } },
+            {
+              effects: {
+                path: ["created"],
+                array_contains: [{ table: "FoodConcept", id }],
+              },
+            },
+          ],
+        },
+        orderBy: { createdAt: "desc" },
+        select: { createdAt: true },
+      }),
+    ]);
   const categories = concept.classifications
     .filter(
       (row) => row.key.startsWith(CATEGORY_PREFIX) && row.value === "TRUE"
@@ -544,12 +607,36 @@ export async function getIngredientCard(
     categories,
     tags: concept.tags.map((tag) => tag.name),
     referenceCount,
-    references: mentions.map((mention) => ({
-      id: mention.id,
-      reference: mention.parsedLine.reference,
-      noteId: mention.parsedLine.noteId,
-      noteTitle: mention.parsedLine.Note?.title ?? null,
+    canDelete: lineMentionCount === 0 && dependentCount === 0,
+    references: mentions.flatMap((mention) => {
+      const note = mention.parsedLine.Note;
+      if (!note) return [];
+      return [
+        {
+          id: mention.id,
+          reference: mention.parsedLine.reference,
+          noteId: note.id,
+          noteTitle: note.title,
+          recipeId: note.recipe?.id ?? null,
+          recipeTitle: note.recipe?.title ?? null,
+        },
+      ];
+    }),
+    definedIn: concept.noteComponents.map((row) => ({
+      id: row.id,
+      noteId: row.note.id,
+      noteTitle: row.note.title,
+      recipeId: row.note.recipe?.id ?? null,
+      recipeTitle: row.note.recipe?.title ?? null,
+      blockIndex: row.blockIndex,
     })),
+    composedRecipe: concept.composedRecipe
+      ? {
+          id: concept.composedRecipe.id,
+          title: concept.composedRecipe.title,
+          noteId: concept.composedRecipe.noteId,
+        }
+      : null,
   };
 }
 
@@ -610,13 +697,13 @@ export async function planIngredientEdit(
   if (!concept || concept.status === "DEPRECATED")
     throw new OntologyError("That ingredient no longer exists");
 
-  const name = input.name.trim();
+  const name = input.name.trim().toLowerCase();
   const desired = new Map<
     string,
     { text: string; kind: "CANONICAL" | "PLURAL" | "ALIAS" }
   >();
   desired.set(entryMatchKey(name), { text: name, kind: "CANONICAL" });
-  const plural = input.plural?.trim();
+  const plural = input.plural?.trim().toLowerCase();
   if (plural && !desired.has(entryMatchKey(plural)))
     desired.set(entryMatchKey(plural), { text: plural, kind: "PLURAL" });
   for (const alias of input.aliases.map((text) => text.trim()).filter(Boolean))
@@ -749,6 +836,7 @@ async function applyIngredientDetails(
       });
 
   await setConceptTags(input.id, input.tags, db);
+  await syncManualTagsAndCategoriesWithRelated(input.id, db);
 
   const substitutes = new Set(
     input.substitutionIds.filter((id) => id !== input.id)
@@ -844,7 +932,7 @@ export async function saveIngredientCard(
 }
 
 /**
- * "Add ingredient": a new approved food with its name and plural, through a CREATE_CONCEPT decision.
+ * "Add ingredient": a new proposed food with its name and plural, through a CREATE_CONCEPT decision.
  *
  * @example
  * await createIngredientConcept({ name: "shallot", plural: "shallots" }, userId) // { id: "0193...", decision: { revision: 31, ... } }
@@ -854,23 +942,27 @@ export async function createIngredientConcept(
   userId: string,
   db: DbClient = prisma
 ): Promise<{ id: string; decision: ApplyDecisionResult }> {
-  const name = input.name.trim();
+  const name = input.name.trim().toLowerCase();
+  const plural = input.plural?.trim().toLowerCase() || null;
+  // CREATE_CONCEPT / createConcept also reject duplicate names; check early for a clear dialog error.
   const existing = await db.foodConcept.findFirst({
     where: {
       canonicalName: { equals: name, mode: "insensitive" },
       status: { not: "DEPRECATED" },
     },
-    select: { id: true },
+    select: { canonicalName: true },
   });
   if (existing)
-    throw new OntologyError(`An ingredient named “${name}” already exists`);
+    throw new OntologyError(
+      `A food named “${existing.canonicalName}” already exists`
+    );
   const decision = await applyDecision({
     payload: {
       type: "CREATE_CONCEPT",
       canonicalName: name,
       phrase: name,
       relationships: [],
-      ...(input.plural?.trim() ? { plural: input.plural.trim() } : {}),
+      ...(plural ? { plural } : {}),
     },
     userId,
   });
@@ -879,4 +971,74 @@ export async function createIngredientConcept(
   );
   if (!created) throw new OntologyError("The ingredient was not created");
   return { id: created.id, decision };
+}
+
+/**
+ * Soft-deletes an unused ingredient: no active line mentions, and no other non-deprecated foods that use it as a base. Deprecates the food, its names, and its relationships so the name can be reused.
+ *
+ * @example
+ * await deleteUnusedIngredientConcept(id) // { revision: 42 }
+ */
+export async function deleteUnusedIngredientConcept(
+  id: string
+): Promise<{ revision: number }> {
+  const concept = await prisma.foodConcept.findUnique({
+    where: { id },
+    select: {
+      id: true,
+      canonicalName: true,
+      status: true,
+      entries: {
+        where: { status: { not: "DEPRECATED" } },
+        select: { id: true },
+      },
+    },
+  });
+  if (!concept || concept.status === "DEPRECATED")
+    throw new OntologyError("Ingredient not found");
+
+  const [referenceCount, dependentCount] = await Promise.all([
+    prisma.ingredientMention.count({
+      where: { conceptId: id, parsedLine: { isActive: true } },
+    }),
+    prisma.foodRelationship.count({
+      where: {
+        targetId: id,
+        status: { not: "DEPRECATED" },
+        source: { status: { not: "DEPRECATED" } },
+      },
+    }),
+  ]);
+  if (referenceCount > 0)
+    throw new OntologyError(
+      `“${concept.canonicalName}” is still used on ${referenceCount} ingredient line${referenceCount === 1 ? "" : "s"}`
+    );
+  if (dependentCount > 0)
+    throw new OntologyError(
+      `“${concept.canonicalName}” is still a base ingredient for ${dependentCount} other food${dependentCount === 1 ? "" : "s"}`
+    );
+
+  return prisma.$transaction(async (tx) => {
+    const revision = await bumpRevision(tx, `delete-ingredient:${id}`);
+    await deprecateLexiconEntries(
+      tx,
+      concept.entries.map((entry) => entry.id),
+      revision
+    );
+    await tx.foodRelationship.updateMany({
+      where: {
+        OR: [{ sourceId: id }, { targetId: id }],
+        status: { not: "DEPRECATED" },
+      },
+      data: { status: "DEPRECATED" },
+    });
+    await tx.foodSubstitution.deleteMany({
+      where: { OR: [{ fromConceptId: id }, { toConceptId: id }] },
+    });
+    await tx.foodConcept.update({
+      where: { id },
+      data: { status: "DEPRECATED", tags: { set: [] } },
+    });
+    return { revision };
+  });
 }

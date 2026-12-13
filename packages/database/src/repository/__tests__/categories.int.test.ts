@@ -36,7 +36,7 @@ function fixture<T>(name: string): T {
 async function seedKnowledge() {
   await seedOntologyVocabulary();
   await seedLexiconModifiers(fixture<{ entries: ModifierSeedEntry[] }>("modifiers.seed.json").entries);
-  await seedStarterFoods(fixture<StarterFoodsSeed>("starter-foods.seed.json"));
+  await seedStarterFoods(fixture<StarterFoodsSeed>("starter-foods.test.json"));
 }
 
 async function noteWithLines(title: string, lines: string[]): Promise<string> {

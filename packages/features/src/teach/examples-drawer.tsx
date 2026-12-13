@@ -1,4 +1,3 @@
-"use client";
 
 import { HighlightedLine } from "./highlighted-line";
 import type { DiscoveryExample } from "./types";

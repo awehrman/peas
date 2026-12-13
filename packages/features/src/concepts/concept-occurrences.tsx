@@ -1,4 +1,3 @@
-"use client";
 
 import type {
   ConceptOccurrence,
@@ -152,7 +151,7 @@ export function ConceptOccurrencesPageContent({
         <p className="text-sm text-greyscale-700" aria-live="polite">
           {isUpdating
             ? "Updating…"
-            : `${formatCount(page.total)} ${page.total === 1 ? "mention" : "mentions"}${filters.includeMadeFrom ? ", including kinds, parts, and foods made from it" : ", including kinds and parts"}`}
+            : `${formatCount(page.total)} ${page.total === 1 ? "mention" : "mentions"}${filters.includeMadeFrom ? ", including kinds, parts, and ingredients made from it" : ", including kinds and parts"}`}
         </p>
       </header>
 
@@ -168,7 +167,7 @@ export function ConceptOccurrencesPageContent({
               }
             />
             <Label htmlFor={`${id}-made-from`} className="text-sm font-normal">
-              Include foods made from it
+              Include ingredients made from it
             </Label>
           </div>
           <div className="flex items-center gap-2">
@@ -298,7 +297,7 @@ export function ConceptOccurrencesPageContent({
                         {item.path.length > 0 ? (
                           <>
                             <AppLink
-                              href={`/concepts/${item.concept.id}`}
+                              href={`/ingredients?id=${encodeURIComponent(item.concept.id)}`}
                               className="underline underline-offset-2"
                             >
                               {item.concept.canonicalName}

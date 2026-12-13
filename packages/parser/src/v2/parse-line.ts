@@ -23,7 +23,12 @@ import type { Lexicon } from "./lexicon/token-trie.js";
 import type { MatchesByStart } from "./lexicon/types.js";
 import { type NormalizedText, normalizeText } from "./normalize/normalize-text.js";
 import { type Token, tokenize } from "./normalize/tokenize.js";
-import { createUnitMatcher } from "./quantity/units.js";
+import {
+  createUnitMatcher,
+  preferredUnitDisplay,
+  UNIT_TABLE,
+  type UnitDefinition,
+} from "./quantity/units.js";
 import { rational } from "./quantity/rational.js";
 import { NORMALIZER_VERSION, PARSER_VERSION } from "./version.js";
 
@@ -32,6 +37,8 @@ export interface ParseLineOptions {
   mode?: ParseMode;
   /** Maximum segmentations returned in EXPLORATORY mode. */
   segmentationLimit?: number;
+  /** Teachable unit table; defaults to the builtin UNIT_TABLE. */
+  units?: readonly UnitDefinition[];
 }
 
 /**
@@ -53,11 +60,14 @@ export function parseLine(raw: string, options: ParseLineOptions = {}): Ingredie
       )
     : [new Map()];
 
+  const units = options.units ?? UNIT_TABLE;
+
   return chosen.map((lexicon, segmentationIndex) =>
     parseSegmentation(normalized, tokens, lexicon, {
       mode,
       segmentationIndex,
       lexiconRevision: options.lexicon?.revision ?? null,
+      units,
     })
   );
 }
@@ -73,6 +83,7 @@ interface SegmentationContext {
   mode: ParseMode;
   segmentationIndex: number;
   lexiconRevision: number | null;
+  units: readonly UnitDefinition[];
 }
 
 function parseSegmentation(
@@ -94,7 +105,7 @@ function parseSegmentation(
   let result: GrammarResult;
   try {
     result = parseGrammar(normalized.text, {
-      units: createUnitMatcher(normalized.text),
+      units: createUnitMatcher(normalized.text, context.units),
       lexicon,
       tokens: new Map(tokens.map((token) => [token.start, token])),
     }) as GrammarResult;
@@ -110,7 +121,11 @@ function parseSegmentation(
   }
 
   const toSpan = (span: GrammarSpan): TextSpan => normalized.toRawSpan(span.start, span.end);
-  const segments = result.segments.map((segment, index) => toSegment(segment, index, toSpan));
+  const toUnitRef = (unit: GrammarUnit): UnitRef =>
+    toUnit(unit, toSpan, context.units);
+  const segments = result.segments.map((segment, index) =>
+    toSegment(segment, index, toSpan, toUnitRef)
+  );
   const unparsed = result.unparsed.map(toSpan);
 
   return {
@@ -133,19 +148,33 @@ function lineStatus(
 }
 
 type ToSpan = (span: GrammarSpan) => TextSpan;
+type ToUnit = (unit: GrammarUnit) => UnitRef;
 
-function toUnit(unit: GrammarUnit, toSpan: ToSpan): UnitRef {
-  return { id: unit.id, dimension: unit.dimension, span: toSpan(unit) };
+function toUnit(
+  unit: GrammarUnit,
+  toSpan: ToSpan,
+  units: readonly UnitDefinition[]
+): UnitRef {
+  return {
+    id: unit.id,
+    dimension: unit.dimension,
+    display: preferredUnitDisplay(unit.id, units),
+    span: toSpan(unit),
+  };
 }
 
-function toQuantity(quantity: GrammarQuantity, toSpan: ToSpan): Quantity {
+function toQuantity(
+  quantity: GrammarQuantity,
+  toSpan: ToSpan,
+  toUnitRef: ToUnit
+): Quantity {
   const span = toSpan(quantity);
   switch (quantity.kind) {
     case "EXACT":
       return {
         kind: "EXACT",
         value: rational(quantity.value.numerator, quantity.value.denominator),
-        ...(quantity.unit ? { unit: toUnit(quantity.unit, toSpan) } : {}),
+        ...(quantity.unit ? { unit: toUnitRef(quantity.unit) } : {}),
         ...(quantity.implied ? { implied: true } : {}),
         span,
       };
@@ -154,20 +183,20 @@ function toQuantity(quantity: GrammarQuantity, toSpan: ToSpan): Quantity {
         kind: "RANGE",
         minimum: rational(quantity.minimum.numerator, quantity.minimum.denominator),
         maximum: rational(quantity.maximum.numerator, quantity.maximum.denominator),
-        ...(quantity.unit ? { unit: toUnit(quantity.unit, toSpan) } : {}),
+        ...(quantity.unit ? { unit: toUnitRef(quantity.unit) } : {}),
         span,
       };
     case "MEASURE_RANGE":
       return {
         kind: "MEASURE_RANGE",
-        from: toQuantity(quantity.from, toSpan),
-        to: toQuantity(quantity.to, toSpan),
+        from: toQuantity(quantity.from, toSpan, toUnitRef),
+        to: toQuantity(quantity.to, toSpan, toUnitRef),
         span,
       };
     case "APPROXIMATE":
       return {
         kind: "APPROXIMATE",
-        quantity: toQuantity(quantity.quantity, toSpan),
+        quantity: toQuantity(quantity.quantity, toSpan, toUnitRef),
         marker: toSpan(quantity.marker),
         span,
       };
@@ -175,29 +204,31 @@ function toQuantity(quantity: GrammarQuantity, toSpan: ToSpan): Quantity {
       return {
         kind: "PACKAGE",
         count: rational(quantity.count.numerator, quantity.count.denominator),
-        ...(quantity.packageType ? { packageType: toUnit(quantity.packageType, toSpan) } : {}),
+        ...(quantity.packageType ? { packageType: toUnitRef(quantity.packageType) } : {}),
         ...(quantity.packageSize
-          ? { packageSize: toQuantity(quantity.packageSize, toSpan) }
+          ? { packageSize: toQuantity(quantity.packageSize, toSpan, toUnitRef) }
           : {}),
         span,
       };
     case "ALTERNATIVE":
       return {
         kind: "ALTERNATIVE",
-        options: quantity.options.map((option) => toQuantity(option, toSpan)),
+        options: quantity.options.map((option) =>
+          toQuantity(option, toSpan, toUnitRef)
+        ),
         span,
       };
     case "SUM":
       return {
         kind: "SUM",
-        parts: quantity.parts.map((part) => toQuantity(part, toSpan)),
+        parts: quantity.parts.map((part) => toQuantity(part, toSpan, toUnitRef)),
         span,
       };
     case "UNSPECIFIED":
       return {
         kind: "UNSPECIFIED",
         expression: quantity.expression,
-        ...(quantity.unit ? { unit: toUnit(quantity.unit, toSpan) } : {}),
+        ...(quantity.unit ? { unit: toUnitRef(quantity.unit) } : {}),
         span,
       };
   }
@@ -213,6 +244,7 @@ interface SegmentAccumulator {
 function toPhraseItems(
   items: GrammarItem[],
   toSpan: ToSpan,
+  toUnitRef: ToUnit,
   accumulator: SegmentAccumulator
 ): PhraseItem[] {
   const phrase: PhraseItem[] = [];
@@ -246,10 +278,12 @@ function toPhraseItems(
         }
         break;
       case "PAREN": {
-        const inner = toPhraseItems(item.items, toSpan, accumulator);
+        const inner = toPhraseItems(item.items, toSpan, toUnitRef, accumulator);
         accumulator.parentheticals.push({
           span,
-          ...(item.quantity ? { quantity: toQuantity(item.quantity, toSpan) } : {}),
+          ...(item.quantity
+            ? { quantity: toQuantity(item.quantity, toSpan, toUnitRef) }
+            : {}),
           phrase: inner,
         });
         break;
@@ -260,18 +294,47 @@ function toPhraseItems(
   return phrase;
 }
 
-function toSegment(segment: GrammarSegment, index: number, toSpan: ToSpan): IngredientSegmentSyntax {
+function toSegment(
+  segment: GrammarSegment,
+  index: number,
+  toSpan: ToSpan,
+  toUnitRef: ToUnit
+): IngredientSegmentSyntax {
   const accumulator: SegmentAccumulator = {
-    ...(segment.quantity ? { quantity: toQuantity(segment.quantity, toSpan) } : {}),
+    ...(segment.quantity
+      ? { quantity: toQuantity(segment.quantity, toSpan, toUnitRef) }
+      : {}),
     parentheticals: [],
   };
 
-  const measurementModifiers = toPhraseItems(segment.modifiers, toSpan, accumulator);
-  const phrase = toPhraseItems(segment.items, toSpan, accumulator);
+  const measurementModifiers = toPhraseItems(
+    segment.modifiers,
+    toSpan,
+    toUnitRef,
+    accumulator
+  );
+  const phrase = toPhraseItems(segment.items, toSpan, toUnitRef, accumulator);
   const trailing = segment.trailing
     ? {
         span: toSpan(segment.trailing),
-        phrase: toPhraseItems(segment.trailing.items, toSpan, accumulator),
+        phrase: toPhraseItems(
+          segment.trailing.items,
+          toSpan,
+          toUnitRef,
+          accumulator
+        ),
+      }
+    : undefined;
+  const yieldFrom = segment.yieldFrom
+    ? {
+        quantity: toQuantity(segment.yieldFrom.quantity, toSpan, toUnitRef),
+        phrase: toPhraseItems(
+          segment.yieldFrom.items,
+          toSpan,
+          toUnitRef,
+          accumulator
+        ),
+        span: toSpan(segment.yieldFrom),
       }
     : undefined;
 
@@ -284,5 +347,6 @@ function toSegment(segment: GrammarSegment, index: number, toSpan: ToSpan): Ingr
     parentheticals: accumulator.parentheticals,
     ...(trailing ? { trailing } : {}),
     ...(accumulator.coordination ? { coordination: accumulator.coordination } : {}),
+    ...(yieldFrom ? { yieldFrom } : {}),
   };
 }

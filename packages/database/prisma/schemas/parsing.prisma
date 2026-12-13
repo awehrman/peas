@@ -52,6 +52,9 @@ model ParsedIngredientLine {
   Note   Note?   @relation(fields: [noteId], references: [id], onDelete: Cascade)
   noteId String?
 
+  /// When this line is the SECTION_HEADING for a NoteComponent.
+  componentHeadings NoteComponent[]
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 

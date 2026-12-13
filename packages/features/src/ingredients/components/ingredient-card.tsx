@@ -1,8 +1,15 @@
-"use client";
 
-import { IngredientPicker, type SearchIngredients } from "./ingredient-picker";
+import {
+  type CreateIngredientOption,
+  IngredientPicker,
+  type SearchIngredients,
+} from "./ingredient-picker";
+import {
+  type MergeIngredient,
+  MergeIngredientDialog,
+} from "./merge-ingredient-dialog";
 
-import { type FormEvent, type ReactNode, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useState } from "react";
 
 import {
   Button,
@@ -23,6 +30,7 @@ import {
   RemovableList,
   useMutation,
 } from "../../shared";
+import type { PreviewDecision } from "../../teach/types";
 import {
   COMPOSING_RELATIONSHIP_TYPES,
   INGREDIENT_DIETARY_TAG_LABELS,
@@ -42,10 +50,15 @@ import { dietaryTagsFor } from "../utils/dietary-tags";
 import { formatPropertyLabel } from "../utils/group-ingredients";
 import { validateIngredientNames } from "../utils/validate-ingredient";
 
+export type { MergeIngredient };
+
 export type SaveIngredient = MutationAction<
   [input: IngredientSaveInput],
   { nextId: string | null }
 >;
+
+/** Removes an unused ingredient (no line mentions / not a base for others). */
+export type DeleteIngredient = MutationAction<[id: string]>;
 
 /** The food that already answers to a name (other than `excludeId`), or null when the name is free. */
 export type CheckIngredientName = (
@@ -60,11 +73,30 @@ interface IngredientCardProps {
   ingredient: IngredientDetail;
   categoryOptions: string[];
   isReviewQueue: boolean;
+  /**
+   * Review-queue "Save and next" control. Defaults to `isReviewQueue`.
+   * Embeds (note annotator) pass false so save only approves this ingredient.
+   */
+  showSaveAndNext?: boolean;
   onSave: SaveIngredient;
   onSearch: SearchIngredients;
+  /**
+   * Creates a proposed (needs-review) ingredient from a picker when the name is missing.
+   * Used for base ingredients and substitutes.
+   */
+  onCreateOption?: CreateIngredientOption;
   /** Checks a new alternate name against every food's names. */
   onCheckName?: CheckIngredientName;
+  /** Soft-deletes when the ingredient has no line mentions and is not a base for others. */
+  onDelete?: DeleteIngredient;
+  /** Merges this ingredient into another via MERGE_CONCEPTS. */
+  onMerge?: MergeIngredient;
+  /** Optional impact preview before merging. */
+  onPreviewMerge?: PreviewDecision;
   onSaved?: (result: { nextId: string | null; advanced: boolean }) => void;
+  onDeleted?: () => void;
+  /** After a successful merge, navigate to the surviving ingredient. */
+  onMerged?: (survivorId: string) => void;
 }
 
 /**
@@ -73,6 +105,8 @@ interface IngredientCardProps {
 export function IngredientCard({
   isReviewQueue,
   onSaved,
+  onDeleted,
+  onMerged,
   ...props
 }: IngredientCardProps): ReactNode {
   const [isEditing, setIsEditing] = useState(isReviewQueue);
@@ -84,6 +118,12 @@ export function IngredientCard({
       <IngredientCardView
         ingredient={props.ingredient}
         savedMessage={savedMessage}
+        onDelete={props.onDelete}
+        onDeleted={onDeleted}
+        onMerge={props.onMerge}
+        onPreviewMerge={props.onPreviewMerge}
+        onSearch={props.onSearch}
+        onMerged={onMerged}
         onEdit={() => {
           setSavedMessage(null);
           setIsEditing(true);
@@ -107,6 +147,28 @@ export function IngredientCard({
         }
         onSaved?.(result);
       }}
+      onDeleted={onDeleted}
+      onMerged={onMerged}
+    />
+  );
+}
+
+/**
+ * Read-only ingredient card for embeds (e.g. note annotator). Edit opens the Ingredients page.
+ */
+export function IngredientCardPreview({
+  ingredient,
+  className,
+}: {
+  ingredient: IngredientDetail;
+  className?: string;
+}): ReactNode {
+  return (
+    <IngredientCardView
+      ingredient={ingredient}
+      savedMessage={null}
+      editHref={`/ingredients?id=${encodeURIComponent(ingredient.id)}`}
+      className={className}
     />
   );
 }
@@ -115,10 +177,27 @@ function IngredientCardView({
   ingredient,
   savedMessage,
   onEdit,
+  onDelete,
+  onDeleted,
+  onMerge,
+  onPreviewMerge,
+  onSearch,
+  onMerged,
+  editHref,
+  className,
 }: {
   ingredient: IngredientDetail;
   savedMessage: string | null;
-  onEdit: () => void;
+  onEdit?: () => void;
+  onDelete?: DeleteIngredient;
+  onDeleted?: () => void;
+  onMerge?: MergeIngredient;
+  onPreviewMerge?: PreviewDecision;
+  onSearch?: SearchIngredients;
+  onMerged?: (survivorId: string) => void;
+  /** When set, the pencil opens this href instead of calling onEdit. */
+  editHref?: string;
+  className?: string;
 }): ReactNode {
   const titleId = `ingredient-${ingredient.id}-title`;
   const inEffect = ingredient.propertyStates.filter(
@@ -134,11 +213,31 @@ function IngredientCardView({
       ? [INGREDIENT_DIETARY_TAG_LABELS[tag]]
       : []
   );
+  const editControl = editHref ? (
+    <AppLink
+      href={editHref}
+      aria-label={`Edit ${ingredient.name} on Ingredients`}
+      className="inline-flex h-8 w-8 items-center justify-center rounded-md text-greyscale-600 hover:bg-greyscale-100 hover:text-primary-700"
+    >
+      <Pencil className="h-4 w-4" aria-hidden="true" />
+    </AppLink>
+  ) : onEdit ? (
+    <Button
+      type="button"
+      variant="ghost"
+      size="sm"
+      aria-label={`Edit ${ingredient.name}`}
+      className="text-greyscale-600 hover:text-primary-700"
+      onClick={onEdit}
+    >
+      <Pencil className="h-4 w-4" aria-hidden="true" />
+    </Button>
+  ) : null;
 
   return (
     <article
       aria-labelledby={titleId}
-      className="max-h-[48rem] overflow-y-auto p-5"
+      className={cn("max-h-[48rem] overflow-y-auto p-5", className)}
     >
       <div className="flex flex-col gap-5">
         <header className="flex items-start justify-between gap-3">
@@ -148,16 +247,7 @@ function IngredientCardView({
               <span className="text-greyscale-600">, {ingredient.plural}</span>
             ) : null}
           </h2>
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            aria-label={`Edit ${ingredient.name}`}
-            className="text-greyscale-600 hover:text-primary-700"
-            onClick={onEdit}
-          >
-            <Pencil className="h-4 w-4" aria-hidden="true" />
-          </Button>
+          {editControl}
         </header>
 
         <div className="grid gap-x-10 gap-y-5 md:grid-cols-2">
@@ -285,6 +375,7 @@ function IngredientCardView({
                 ) : null}
               </p>
             ) : null}
+            <DefinedInSection ingredient={ingredient} />
             <VariantsSection ingredient={ingredient} />
             <ReferencesSection ingredient={ingredient} />
           </div>
@@ -292,11 +383,29 @@ function IngredientCardView({
 
         <footer className="flex flex-wrap items-center justify-between gap-3">
           <ReviewStatus ingredient={ingredient} />
-          {savedMessage ? (
-            <p role="status" className="text-sm text-success-800">
-              {savedMessage}
-            </p>
-          ) : null}
+          <div className="flex flex-col items-end gap-1">
+            {savedMessage ? (
+              <p role="status" className="text-sm text-success-800">
+                {savedMessage}
+              </p>
+            ) : null}
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              {onMerge && onSearch ? (
+                <MergeIngredientDialog
+                  ingredient={ingredient}
+                  onSearch={onSearch}
+                  onMerge={onMerge}
+                  onPreview={onPreviewMerge}
+                  onMerged={onMerged}
+                />
+              ) : null}
+              <RemoveIngredientButton
+                ingredient={ingredient}
+                onDelete={onDelete}
+                onDeleted={onDeleted}
+              />
+            </div>
+          </div>
         </footer>
       </div>
     </article>
@@ -307,11 +416,18 @@ function IngredientCardEditor({
   ingredient,
   categoryOptions,
   isReviewQueue,
+  showSaveAndNext = isReviewQueue,
   onSave,
   onSearch,
+  onCreateOption,
   onCheckName,
+  onDelete,
+  onMerge,
+  onPreviewMerge,
   onCancel,
   onSaved,
+  onDeleted,
+  onMerged,
 }: IngredientCardProps & {
   onCancel: () => void;
   onSaved: (result: { nextId: string | null; advanced: boolean }) => void;
@@ -333,10 +449,15 @@ function IngredientCardEditor({
   );
   const [categories, setCategories] = useState(ingredient.categories);
   const [tags, setTags] = useState(ingredient.tags);
+  const [isReviewed, setIsReviewed] = useState(ingredient.isReviewed);
   const [savedMessage, setSavedMessage] = useState<string | null>(null);
   const [isAddingBase, setIsAddingBase] = useState(false);
   const [isAddingSubstitute, setIsAddingSubstitute] = useState(false);
   const save = useMutation(onSave);
+
+  useEffect(() => {
+    setIsReviewed(ingredient.isReviewed);
+  }, [ingredient.id, ingredient.isReviewed]);
   const inheritedStates = new Map(
     ingredient.propertyStates.map((state) => [state.property, state])
   );
@@ -407,7 +528,8 @@ function IngredientCardEditor({
     setSavedMessage(null);
 
     const submitter = (event.nativeEvent as SubmitEvent).submitter;
-    const advanceToNext = isReviewQueue && submitter?.dataset.intent === "next";
+    const advanceToNext =
+      showSaveAndNext && submitter?.dataset.intent === "next";
 
     const result = await save.run({
       id: ingredient.id,
@@ -433,7 +555,8 @@ function IngredientCardEditor({
     });
 
     if (!result.success) return;
-    setSavedMessage("Saved");
+    setIsReviewed(true);
+    setSavedMessage("Saved · Approved");
     onSaved({ nextId: result.data?.nextId ?? null, advanced: advanceToNext });
   }
 
@@ -578,6 +701,7 @@ function IngredientCardEditor({
                     ...relations.map((relation) => relation.ingredient.id),
                   ]}
                   onSearch={onSearch}
+                  onCreate={onCreateOption}
                   onAdd={(relation) => {
                     setRelations((current) => [...current, relation]);
                     setIsAddingBase(false);
@@ -617,6 +741,7 @@ function IngredientCardEditor({
                   selected={substitutions}
                   onChange={setSubstitutions}
                   onSearch={onSearch}
+                  onCreate={onCreateOption}
                   excludeId={ingredient.id}
                   limit={PICKER_LIMIT}
                   multiple
@@ -711,7 +836,10 @@ function IngredientCardEditor({
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <ReviewStatus ingredient={ingredient} isEditing />
+          <ReviewStatus
+            ingredient={{ ...ingredient, isReviewed }}
+            isEditing
+          />
           <div className="flex flex-col items-end gap-1">
             <InlineError message={save.error} />
             {savedMessage ? (
@@ -720,6 +848,22 @@ function IngredientCardEditor({
               </p>
             ) : null}
             <div className="flex flex-wrap justify-end gap-1">
+              {onMerge ? (
+                <MergeIngredientDialog
+                  ingredient={ingredient}
+                  onSearch={onSearch}
+                  onMerge={onMerge}
+                  onPreview={onPreviewMerge}
+                  onMerged={onMerged}
+                  disabled={save.isPending}
+                />
+              ) : null}
+              <RemoveIngredientButton
+                ingredient={ingredient}
+                onDelete={onDelete}
+                onDeleted={onDeleted}
+                disabled={save.isPending}
+              />
               <Button
                 type="button"
                 variant="ghost"
@@ -740,7 +884,7 @@ function IngredientCardEditor({
               >
                 {save.isPending ? "Saving..." : "Save"}
               </Button>
-              {isReviewQueue ? (
+              {showSaveAndNext ? (
                 <Button
                   type="submit"
                   variant="ghost"
@@ -761,18 +905,20 @@ function IngredientCardEditor({
 }
 
 /**
- * Adds one base ingredient: how the food relates to it, and an existing ingredient picked from the closest matches. Both are required.
+ * Adds one base ingredient: how the food relates to it, and a catalog ingredient (existing or newly created as proposed). Both are required.
  */
 function BaseIngredientAdder({
   foodName,
   excludeIds,
   onSearch,
+  onCreate,
   onAdd,
   onCancel,
 }: {
   foodName: string;
   excludeIds: string[];
   onSearch: SearchIngredients;
+  onCreate?: CreateIngredientOption;
   onAdd: (relation: IngredientRelation) => void;
   onCancel: () => void;
 }): ReactNode {
@@ -789,7 +935,11 @@ function BaseIngredientAdder({
     }
     const [ingredient] = base;
     if (!ingredient) {
-      setError("Choose an existing ingredient");
+      setError(
+        onCreate
+          ? "Choose or add a base ingredient"
+          : "Choose an existing ingredient"
+      );
       return;
     }
     onAdd({ relationshipType, ingredient });
@@ -833,6 +983,7 @@ function BaseIngredientAdder({
               setError(null);
             }}
             onSearch={onSearch}
+            onCreate={onCreate}
             excludeIds={excludeIds}
             limit={PICKER_LIMIT}
           />
@@ -963,6 +1114,65 @@ function VariantsSection({
   );
 }
 
+function DefinedInSection({
+  ingredient,
+}: {
+  ingredient: IngredientDetail;
+}): ReactNode {
+  const definedIn = ingredient.definedIn ?? [];
+  const composedRecipe = ingredient.composedRecipe ?? null;
+  if (definedIn.length === 0 && !composedRecipe) return null;
+  const headingId = `ingredient-${ingredient.id}-defined-in`;
+  return (
+    <section aria-labelledby={headingId}>
+      <h3 id={headingId} className="mb-2 text-sm font-semibold">
+        Defined in
+      </h3>
+      <ul className="flex flex-col gap-1 text-sm">
+        {composedRecipe ? (
+          <li>
+            <AppLink
+              href={`/recipes/${composedRecipe.id}`}
+              className="text-primary hover:underline"
+            >
+              {composedRecipe.title}
+            </AppLink>
+            <span className="text-xs text-greyscale-600"> (recipe)</span>
+          </li>
+        ) : null}
+        {definedIn.map((definition) => {
+          const isRecipe = Boolean(definition.recipeId);
+          const title =
+            definition.recipeTitle ??
+            definition.noteTitle ??
+            (isRecipe ? "View recipe" : "Untitled note");
+          return (
+            <li key={definition.id}>
+              <AppLink
+                href={
+                  isRecipe
+                    ? `/recipes/${definition.recipeId}`
+                    : `/notes/${definition.noteId}`
+                }
+                className={cn(
+                  "text-primary hover:underline",
+                  !isRecipe && "italic"
+                )}
+              >
+                {title}
+              </AppLink>
+              <span className="text-xs text-greyscale-600">
+                {" "}
+                (group {definition.blockIndex + 1})
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
 function ReferencesSection({
   ingredient,
 }: {
@@ -970,35 +1180,93 @@ function ReferencesSection({
 }): ReactNode {
   if (ingredient.referenceCount === 0) return null;
   const headingId = `ingredient-${ingredient.id}-references`;
+  const recipeCount = ingredient.references.filter(
+    (reference) => reference.recipeId
+  ).length;
   return (
     <section aria-labelledby={headingId}>
       <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
         <h3 id={headingId} className="text-sm font-semibold">
           References ({ingredient.referenceCount})
         </h3>
-        <AppLink
-          href={`/recipes?concept=${encodeURIComponent(ingredient.id)}`}
-          className="text-sm text-primary underline underline-offset-2"
-        >
-          Recipes with {ingredient.name}
-        </AppLink>
+        {recipeCount > 0 ? (
+          <AppLink
+            href={`/recipes?concept=${encodeURIComponent(ingredient.id)}`}
+            className="text-sm text-primary underline underline-offset-2"
+          >
+            Recipes with {ingredient.name}
+          </AppLink>
+        ) : null}
       </div>
       <ul className="flex max-h-48 flex-col gap-1 overflow-y-auto text-sm">
-        {ingredient.references.map((reference) => (
-          <li key={reference.id} className="flex justify-between gap-2">
-            <span>{reference.reference}</span>
-            {reference.noteId ? (
+        {ingredient.references.map((reference) => {
+          const isRecipe = Boolean(reference.recipeId);
+          const title =
+            reference.recipeTitle ??
+            reference.noteTitle ??
+            (isRecipe ? "View recipe" : "Untitled note");
+          return (
+            <li key={reference.id} className="flex justify-between gap-2">
+              <span>{reference.reference}</span>
               <AppLink
-                href={`/notes/${reference.noteId}`}
-                className="shrink-0 text-primary hover:underline"
+                href={
+                  isRecipe
+                    ? `/recipes/${reference.recipeId}`
+                    : `/notes/${reference.noteId}`
+                }
+                className={cn(
+                  "shrink-0 text-primary hover:underline",
+                  !isRecipe && "italic"
+                )}
               >
-                {reference.noteTitle || "View note"}
+                {title}
               </AppLink>
-            ) : null}
-          </li>
-        ))}
+            </li>
+          );
+        })}
       </ul>
     </section>
+  );
+}
+
+function RemoveIngredientButton({
+  ingredient,
+  onDelete,
+  onDeleted,
+  disabled = false,
+}: {
+  ingredient: IngredientDetail;
+  onDelete?: DeleteIngredient;
+  onDeleted?: () => void;
+  disabled?: boolean;
+}): ReactNode {
+  const remove = useMutation(onDelete);
+  if (!onDelete || !ingredient.canDelete) return null;
+
+  return (
+    <div className="flex flex-col items-end gap-1">
+      <InlineError message={remove.error} />
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        className="font-normal text-error-700 hover:text-error-800"
+        disabled={disabled || remove.isPending}
+        onClick={() => {
+          if (
+            !window.confirm(
+              `Remove “${ingredient.name}”? It has no line mentions and is not used as a base ingredient.`
+            )
+          )
+            return;
+          void remove.run(ingredient.id).then((result) => {
+            if (result.success) onDeleted?.();
+          });
+        }}
+      >
+        {remove.isPending ? "Removing…" : "Remove"}
+      </Button>
+    </div>
   );
 }
 
@@ -1027,10 +1295,10 @@ function ReviewStatus({
       </span>
       <span aria-hidden="true">·</span>
       <AppLink
-        href={`/concepts/${ingredient.id}`}
+        href={`/ingredients?id=${encodeURIComponent(ingredient.id)}`}
         className="text-primary underline-offset-2 hover:underline"
       >
-        Concept details
+        Ingredient details
       </AppLink>
     </p>
   );

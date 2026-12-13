@@ -1,0 +1,19 @@
+{
+  "description": "Compositional part/product words. They compose with a source food (orange + zest → orange zest) and are not foods or attributes by themselves. Load with `yarn workspace @peas/database db:seed:modifiers` (same script also loads modifiers.seed.json).",
+  "entries": [
+    { "text": "zest", "role": "FOOD_PART", "valueKey": "zest" },
+    { "text": "juice", "role": "FOOD_PART", "valueKey": "juice" },
+    { "text": "peel", "role": "FOOD_PART", "valueKey": "peel" },
+    { "text": "rind", "role": "FOOD_PART", "valueKey": "rind" },
+    { "text": "leaves", "role": "FOOD_PART", "valueKey": "leaves" },
+    { "text": "leaf", "role": "FOOD_PART", "valueKey": "leaf" },
+    { "text": "thigh", "role": "FOOD_PART", "valueKey": "thigh" },
+    { "text": "thighs", "role": "FOOD_PART", "valueKey": "thigh" },
+    { "text": "breast", "role": "FOOD_PART", "valueKey": "breast" },
+    { "text": "breasts", "role": "FOOD_PART", "valueKey": "breast" },
+    { "text": "wing", "role": "FOOD_PART", "valueKey": "wing" },
+    { "text": "wings", "role": "FOOD_PART", "valueKey": "wing" },
+    { "text": "clove", "role": "FOOD_PART", "valueKey": "clove" },
+    { "text": "cloves", "role": "FOOD_PART", "valueKey": "clove" }
+  ]
+}

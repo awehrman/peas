@@ -44,6 +44,7 @@ export function MentionDetails({
   summary,
   candidates,
   unresolved,
+  onPickCandidate,
 }: {
   lineText: string;
   tokens: SyntaxToken[];
@@ -51,6 +52,8 @@ export function MentionDetails({
   summary: ResolutionView;
   candidates: ResolutionCandidateView[];
   unresolved: TextSpan[];
+  /** When set, each candidate offers a one-click assign control. */
+  onPickCandidate?: (candidate: ResolutionCandidateView) => void;
 }): ReactNode {
   return (
     <div className="flex flex-col gap-2 text-sm">
@@ -84,27 +87,38 @@ export function MentionDetails({
             {candidates.map((candidate) => (
               <li
                 key={candidate.conceptId}
-                className="rounded-md bg-greyscale-50 p-2"
+                className="flex flex-col gap-2 rounded-md bg-greyscale-50 p-2 sm:flex-row sm:items-start sm:justify-between"
               >
-                <span className="font-medium">{candidate.conceptName}</span>{" "}
-                <span className="text-xs text-greyscale-600">
-                  score {candidate.score.toFixed(2)}
-                </span>
-                {candidate.attributes.length > 0 ? (
-                  <span className="ml-2 text-xs">
-                    {candidate.attributes.join(", ")}
+                <div>
+                  <span className="font-medium">{candidate.conceptName}</span>{" "}
+                  <span className="text-xs text-greyscale-600">
+                    score {candidate.score.toFixed(2)}
                   </span>
+                  {candidate.attributes.length > 0 ? (
+                    <span className="ml-2 text-xs">
+                      {candidate.attributes.join(", ")}
+                    </span>
+                  ) : null}
+                  <ul className="mt-1 flex flex-wrap gap-1" aria-label="Reasons">
+                    {candidate.reasons.map((reason) => (
+                      <li
+                        key={reason}
+                        className="rounded bg-white px-1 font-mono text-xs text-greyscale-700 ring-1 ring-greyscale-200"
+                      >
+                        {reason}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+                {onPickCandidate ? (
+                  <button
+                    type="button"
+                    className="shrink-0 self-start rounded-md bg-white px-2 py-1 text-xs font-medium text-greyscale-900 ring-1 ring-greyscale-300 hover:bg-greyscale-100"
+                    onClick={() => onPickCandidate(candidate)}
+                  >
+                    Use {candidate.conceptName}
+                  </button>
                 ) : null}
-                <ul className="mt-1 flex flex-wrap gap-1" aria-label="Reasons">
-                  {candidate.reasons.map((reason) => (
-                    <li
-                      key={reason}
-                      className="rounded bg-white px-1 font-mono text-xs text-greyscale-700 ring-1 ring-greyscale-200"
-                    >
-                      {reason}
-                    </li>
-                  ))}
-                </ul>
               </li>
             ))}
           </ol>

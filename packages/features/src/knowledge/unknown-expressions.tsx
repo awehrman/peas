@@ -1,4 +1,3 @@
-"use client";
 
 import { type ReactNode, useId } from "react";
 
@@ -11,7 +10,7 @@ import { PageLinks } from "../shared";
 
 export const UNKNOWN_EXPRESSION_FILTERS = [
   { type: null, label: "All" },
-  { type: "UNKNOWN_FOOD_PHRASE", label: "Unknown foods" },
+  { type: "UNKNOWN_FOOD_PHRASE", label: "Unknown ingredients" },
   { type: "UNKNOWN_MODIFIER", label: "Unknown words" },
   { type: "AMBIGUOUS_MATCH", label: "Ambiguous" },
 ] as const;
@@ -22,7 +21,7 @@ export type UnknownExpressionFilter = Exclude<
 >;
 
 const TYPE_LABELS: Record<string, string> = {
-  UNKNOWN_FOOD_PHRASE: "unknown food",
+  UNKNOWN_FOOD_PHRASE: "unknown ingredient",
   UNKNOWN_MODIFIER: "unknown word",
   AMBIGUOUS_MATCH: "ambiguous",
 };
@@ -44,7 +43,7 @@ export interface UnknownExpressionsData {
  * Builds the page's URL from its filters.
  *
  * @example
- * unknownExpressionsHref("UNKNOWN_FOOD_PHRASE", "cm3s...", 2) // "/lexicon/unknown?type=UNKNOWN_FOOD_PHRASE&source=cm3s...&page=2"
+ * unknownExpressionsHref("UNKNOWN_FOOD_PHRASE", "cm3s...", 2) // "/teach/lexicon/unknown?type=UNKNOWN_FOOD_PHRASE&source=cm3s...&page=2"
  */
 export function unknownExpressionsHref(
   type: UnknownExpressionFilter | null,
@@ -56,7 +55,9 @@ export function unknownExpressionsHref(
   if (sourceId) params.set("source", sourceId);
   if (page > 1) params.set("page", String(page));
   const search = params.toString();
-  return search ? `/lexicon/unknown?${search}` : "/lexicon/unknown";
+  return search
+    ? `/teach/lexicon/unknown?${search}`
+    : "/teach/lexicon/unknown";
 }
 
 /**
@@ -81,7 +82,7 @@ export function UnknownExpressionsPageContent({
   return (
     <div className="flex max-w-5xl flex-col gap-6">
       <AppLink
-        href="/lexicon"
+        href="/teach/lexicon"
         className="inline-flex items-center gap-1 text-sm text-greyscale-600 hover:underline"
       >
         <ArrowLeft className="h-4 w-4" aria-hidden="true" />

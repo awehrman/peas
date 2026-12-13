@@ -33,7 +33,7 @@ export async function resetDatabase(): Promise<void> {
       "LexiconRevision", "FoodConcept", "LexiconEntry", "AttributeDefinition", "PreparationOperation",
       "FoodRelationship", "FoodClassification", "Discovery", "LexiconDecision", "LegacyIngredientMapping",
       "IngredientMention", "ParsedIngredientLine", "Note", "User", "ConceptMergeRecord", "FoodSubstitution", "FoodProduct",
-      "IngredientTag", "Brand",
+      "IngredientTag", "Brand", "MeasureUnit",
       "ReinterpretRun", "Recipe", "CorpusHealthSnapshot", "CorpusAnalyticsSnapshot",
       "Category", "Tag", "Source", "URL", "Website", "Book", "BookLookup", "EvernoteMetadata",
       "NoteSource", "NoteCategory", "DuplicateCandidate"

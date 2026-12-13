@@ -1,7 +1,10 @@
+import { getSignUpCodeUsage } from "./sign-up-usage";
+
 export interface SignUpCode {
   code: string;
   maxUses?: number;
   expiresAt?: Date;
+  /** Optional seed from env JSON; live usage is tracked in-process via sign-up-usage. */
   usedCount?: number;
 }
 
@@ -24,13 +27,12 @@ export function validateSignUpCode(
     return { isValid: false, error: "Sign-up code has expired" };
   }
 
-  // Check if code has reached max uses
-  if (
-    matchingCode.maxUses &&
-    matchingCode.usedCount &&
-    matchingCode.usedCount >= matchingCode.maxUses
-  ) {
-    return { isValid: false, error: "Sign-up code has reached maximum uses" };
+  if (matchingCode.maxUses !== undefined) {
+    const used =
+      getSignUpCodeUsage(matchingCode.code) + (matchingCode.usedCount ?? 0);
+    if (used >= matchingCode.maxUses) {
+      return { isValid: false, error: "Sign-up code has reached maximum uses" };
+    }
   }
 
   return { isValid: true };

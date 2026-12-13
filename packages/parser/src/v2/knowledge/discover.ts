@@ -7,6 +7,7 @@ import type {
   PhraseItem,
   TextSpan,
 } from "../ast/types.js";
+import { phraseText } from "../debug/describe.js";
 import { entryMatchKey, entryTokenKeys } from "../lexicon/token-trie.js";
 import { normalizeText } from "../normalize/normalize-text.js";
 import type { ResolverContext } from "../resolve/context.js";
@@ -40,7 +41,8 @@ export interface DiscoveryConfig {
 }
 
 export const DEFAULT_DISCOVERY_CONFIG: DiscoveryConfig = {
-  identityMinNotes: 2,
+  // Show once any note supports them; curators still see low-evidence cards in a small corpus.
+  identityMinNotes: 1,
 };
 
 type Zone = "measurement" | "main" | "trailing" | "paren";
@@ -145,11 +147,13 @@ function suggestRoles(
 /**
  * Discoveries suggested by one processed line (Phase 4b):
  *
- * - UNKNOWN_FOOD_PHRASE: no FOOD head; the key is the unknown run in head position ("calamansi juice"), with FOOD entries for words inside it as DERIVED_FROM hints.
- * - UNKNOWN_MODIFIER: an unknown word next to a known lexeme ("loosely" before "packed"), with roles suggested by position and spelling.
+ * - UNKNOWN_FOOD_PHRASE: no FOOD head; the key is the unknown run in head position ("calamansi juice"), with FOOD entries for words inside it as DERIVED_FROM hints. An orphan FOOD_PART with no other food on the line ("ground cloves") is also discovered so the spice can be taught as a food; FOOD_PART next to a known food stays a part. For unresolved yield-from products, the key is the composed name ("orange zest") when the product words are already known FOOD_PART lexemes. When a head did resolve but leftover unknown runs remain (typical of "A or B" alternatives where only B matched), each leftover run is also an UNKNOWN_FOOD_PHRASE so Teach can teach the missing side.
+ * - UNKNOWN_MODIFIER: an unknown word next to a known lexeme ("loosely" before "packed"), with roles suggested by position and spelling. Active FOOD_PART tokens are not unknown when a FOOD head is present.
+
  * - ATTRIBUTE_INTERPRETATION: an attribute with several or no applicable meanings for the head; key `${text}|${headConceptId}`.
- * - IDENTITY_DECISION: an attribute right before the head ("whole" + "milk") whose two-word phrase has no FOOD entry. The review queue only shows these once enough notes support them (`identityMinNotes`).
+ * - IDENTITY_DECISION: an attribute right before the head ("whole" + "milk") whose two-word phrase has no FOOD entry. The review queue shows these once at least `identityMinNotes` distinct notes support them (default 1).
  * - AMBIGUOUS_MATCH: a head phrase that names several concepts ("pepper").
+ * - RESOLUTION_REVIEW: a mention that needs human review — NEEDS_REVIEW status (OR alternatives, dangling degree, inapplicable attribute, …) or leftover unresolved spans on an otherwise resolved reading. Skipped when AMBIGUOUS_MATCH already covers a NEEDS_REVIEW with no leftovers.
  *
  * Pure and deterministic; one line yields at most one discovery per type and key.
  *
@@ -176,8 +180,17 @@ export function discover(
     const segmentIndex = mention.segmentIndex;
 
     if (!top) {
-      const unknownFood = unknownFoodPhrase(zones.main, raw, context);
-      if (unknownFood) add({ ...unknownFood, segmentIndex });
+      const yieldFood = missingYieldComposedFood(
+        segment,
+        zones.main,
+        mention.span,
+        context
+      );
+      if (yieldFood) add({ ...yieldFood, segmentIndex });
+      else {
+        const unknownFood = unknownFoodPhrase(zones.main, raw, context);
+        if (unknownFood) add({ ...unknownFood, segmentIndex });
+      }
       continue;
     }
 
@@ -187,6 +200,14 @@ export function discover(
         add({ ...modifier, segmentIndex });
     }
 
+    for (const leftover of unknownFoodFromUnresolved(
+      mention.resolution.unresolved,
+      zones.main,
+      raw,
+      context
+    ))
+      add({ ...leftover, segmentIndex });
+
     for (const discovery of attributeInterpretations(zones.main, top, context))
       add({ ...discovery, segmentIndex });
 
@@ -195,6 +216,15 @@ export function discover(
 
     const ambiguous = ambiguousMatch(zones.main, headIndex, mention, context);
     if (ambiguous) add({ ...ambiguous, segmentIndex });
+
+    const review = resolutionReview(
+      mention,
+      context,
+      Boolean(ambiguous),
+      found,
+      zones.main
+    );
+    if (review) add({ ...review, segmentIndex });
   }
 
   const issue = structuralIssue(result.line);
@@ -217,6 +247,72 @@ export function discover(
 
 type Found = Omit<LineDiscovery, "segmentIndex">;
 
+/**
+ * When yield-from composition cannot resolve (source known, product is FOOD_PART or unknown),
+ * ask for the composed food "{source} {product}" instead of teaching bare "zest".
+ */
+/** Last FOOD_PART on the product side, else the trailing unknown/content words (skips prep paint). */
+function yieldProductHead(productMain: PhraseItem[]): string {
+  for (let index = productMain.length - 1; index >= 0; index -= 1) {
+    const item = productMain[index];
+    if (item?.kind === "LEXEME" && item.roles.includes("FOOD_PART"))
+      return item.span.text.toLowerCase();
+  }
+  const words = productMain.filter(
+    (item) =>
+      item.kind !== "PUNCT" &&
+      !isFunctionWord(item) &&
+      (item.kind === "UNKNOWN" ||
+        (item.kind === "LEXEME" && !item.roles.includes("PREPARATION") &&
+          !item.roles.includes("DEGREE") &&
+          !item.roles.includes("MEASUREMENT_MODIFIER") &&
+          !item.roles.includes("INSTRUCTION") &&
+          !item.roles.includes("COMMENT")))
+  );
+  return phraseText(words).trim().toLowerCase();
+}
+
+function missingYieldComposedFood(
+  segment: IngredientSegmentSyntax,
+  productMain: PhraseItem[],
+  mentionSpan: TextSpan,
+  context: ResolverContext
+): Found | null {
+  const yieldFrom = segment.yieldFrom;
+  if (!yieldFrom) return null;
+  const sourceText = phraseText(yieldFrom.phrase).trim().toLowerCase();
+  const productText = yieldProductHead(productMain);
+  if (!sourceText || !productText) return null;
+
+  const composed = `${sourceText} ${productText}`;
+  const composedKey = entryMatchKey(composed);
+  for (const entry of context.entries.values()) {
+    if (entry.role !== "FOOD" || !entry.conceptId) continue;
+    if ((entry.status ?? "ACTIVE") !== "ACTIVE") continue;
+    if (entryMatchKey(entry.text) === composedKey) return null;
+  }
+
+  const index = foodIndex(context);
+  const words = entryTokenKeys(composed).filter((token) =>
+    /[\p{L}\p{N}]/u.test(token)
+  );
+  const suggested = [
+    ...new Set(words.flatMap((word) => index.get(word) ?? [])),
+  ];
+
+  return {
+    key: keyOf(composed),
+    span: mentionSpan,
+    payload: {
+      type: "UNKNOWN_FOOD_PHRASE",
+      phrase: composed,
+      headToken: words[words.length - 1] ?? null,
+      neighbors: [],
+      suggestedHeadConceptIds: suggested,
+    },
+  };
+}
+
 function unknownFoodPhrase(
   main: PhraseItem[],
   raw: string,
@@ -235,13 +331,77 @@ function unknownFoodPhrase(
     start += 1;
   const first = main[start];
   const last = main[end];
-  if (!first || !last || start > end || last.kind !== "UNKNOWN") return null;
+  if (!first || !last || start > end) return null;
+  const lastIsFoodPart =
+    last.kind === "LEXEME" && last.roles.includes("FOOD_PART");
+  if (last.kind !== "UNKNOWN" && !lastIsFoodPart) return null;
+  // Reached only when resolution found no FOOD head. Covers "calamansi juice"
+  // (unknown + FOOD_PART) and orphan parts like "ground cloves" / bare "cloves"
+  // so a spice can be taught as a food; FOOD_PART next to a real food never
+  // lands here.
 
   const span: TextSpan = {
     start: first.span.start,
     end: last.span.end,
     text: raw.slice(first.span.start, last.span.end),
   };
+  return foodPhraseDiscovery(span, main, start, context);
+}
+
+/**
+ * Unknown runs left on a mention that already has a FOOD head (e.g. "frenched antelope chops or large venison chops" resolving to venison). Single unknowns next to a known lexeme stay UNKNOWN_MODIFIER; multi-word or isolated runs become UNKNOWN_FOOD_PHRASE for Teach.
+ */
+function unknownFoodFromUnresolved(
+  unresolved: readonly TextSpan[],
+  main: PhraseItem[],
+  raw: string,
+  context: ResolverContext
+): Found[] {
+  const results: Found[] = [];
+  for (const span of unresolved) {
+    const items = main.filter(
+      (item) => item.span.start >= span.start && item.span.end <= span.end
+    );
+    const unknowns = items.filter(
+      (item) => item.kind === "UNKNOWN" && !isFunctionWord(item)
+    );
+    if (unknowns.length === 0) continue;
+
+    if (unknowns.length === 1) {
+      const only = unknowns[0]!;
+      const previous = main
+        .filter((item) => item.span.end <= only.span.start)
+        .reverse()
+        .find(isWord);
+      const next = main
+        .filter((item) => item.span.start >= only.span.end)
+        .find(isWord);
+      // Adjacent to a known lexeme → UNKNOWN_MODIFIER already covers it.
+      if (previous?.kind === "LEXEME" || next?.kind === "LEXEME") continue;
+    }
+
+    const first = unknowns[0]!;
+    const last = unknowns[unknowns.length - 1]!;
+    const foodSpan: TextSpan = {
+      start: first.span.start,
+      end: last.span.end,
+      text: raw.slice(first.span.start, last.span.end),
+    };
+    const startIndex = main.findIndex(
+      (item) =>
+        item.span.start === first.span.start && item.span.end === first.span.end
+    );
+    results.push(foodPhraseDiscovery(foodSpan, main, startIndex, context));
+  }
+  return results;
+}
+
+function foodPhraseDiscovery(
+  span: TextSpan,
+  main: PhraseItem[],
+  startIndex: number,
+  context: ResolverContext
+): Found {
   const words = entryTokenKeys(span.text).filter((token) =>
     /[\p{L}\p{N}]/u.test(token)
   );
@@ -249,10 +409,13 @@ function unknownFoodPhrase(
   const suggested = [
     ...new Set(words.flatMap((word) => index.get(word) ?? [])),
   ];
-  const neighbors = main
-    .slice(0, start)
-    .filter((item) => item.kind === "LEXEME")
-    .map((item) => item.span.text);
+  const neighbors =
+    startIndex >= 0
+      ? main
+          .slice(0, startIndex)
+          .filter((item) => item.kind === "LEXEME")
+          .map((item) => item.span.text)
+      : [];
 
   return {
     key: keyOf(span.text),
@@ -450,6 +613,137 @@ function ambiguousMatch(
       type: "AMBIGUOUS_MATCH",
       phrase: head.span.text,
       entryIds: foodEntries.map((entry) => entry.id),
+    },
+  };
+}
+
+function unknownDiscoveryCovers(
+  text: string,
+  emitted: ReadonlyMap<string, LineDiscovery>
+): boolean {
+  const normalized = keyOf(text);
+  if (!normalized) return false;
+  for (const id of emitted.keys()) {
+    if (
+      id === `UNKNOWN_MODIFIER|${normalized}` ||
+      id === `UNKNOWN_FOOD_PHRASE|${normalized}`
+    )
+      return true;
+    if (
+      id.startsWith("UNKNOWN_FOOD_PHRASE|") &&
+      id.slice("UNKNOWN_FOOD_PHRASE|".length)
+        .split(/\s+/)
+        .includes(normalized)
+    )
+      return true;
+  }
+  return false;
+}
+
+/**
+ * For each dangling_degree reason, the next main-zone word after the degree (what Teach should turn into a preparation).
+ */
+function danglingDegreeNeighbors(
+  mention: SegmentResolution,
+  main: PhraseItem[]
+): { degree: string; neighbor: string }[] {
+  const reasons = mention.resolution.candidates[0]?.reasons ?? [];
+  const fixes: { degree: string; neighbor: string }[] = [];
+  for (const reason of reasons) {
+    const match = /^dangling_degree:(.+)$/.exec(reason);
+    if (!match) continue;
+    const degree = match[1]!.trim();
+    if (!degree) continue;
+    const degreeItem = main.find(
+      (item) =>
+        item.kind !== "PUNCT" &&
+        item.span.text.toLowerCase() === degree.toLowerCase()
+    );
+    if (!degreeItem) continue;
+    const neighbor = main.find(
+      (item) =>
+        item.kind !== "PUNCT" &&
+        item.span.start >= degreeItem.span.end &&
+        !isFunctionWord(item)
+    );
+    const neighborText = neighbor?.span.text.trim();
+    if (!neighborText) continue;
+    if (
+      fixes.some(
+        (fix) =>
+          keyOf(fix.degree) === keyOf(degree) &&
+          keyOf(fix.neighbor) === keyOf(neighborText)
+      )
+    )
+      continue;
+    fixes.push({ degree, neighbor: neighborText });
+  }
+  return fixes;
+}
+
+/**
+ * NEEDS_REVIEW mentions and leftover unresolved spans (including on AUTO_RESOLVED) for the Teach queue.
+ * Skips leftovers already covered by UNKNOWN_FOOD_PHRASE / UNKNOWN_MODIFIER in this pass (unless a special review reason remains).
+ */
+function resolutionReview(
+  mention: SegmentResolution,
+  context: ResolverContext,
+  coveredByAmbiguity: boolean,
+  emitted: ReadonlyMap<string, LineDiscovery>,
+  main: PhraseItem[]
+): Found | null {
+  const unresolved = mention.resolution.unresolved;
+  const needsReview = mention.status === "NEEDS_REVIEW";
+  if (!needsReview && unresolved.length === 0) return null;
+  if (coveredByAmbiguity && unresolved.length === 0) return null;
+
+  const top = mention.resolution.candidates[0];
+  const conceptId = top?.conceptId ?? null;
+  const phrase =
+    (conceptId
+      ? context.ontology.concept(conceptId)?.canonicalName
+      : null)?.trim() || mention.span.text.trim();
+  if (!phrase) return null;
+
+  const unresolvedTexts = unresolved
+    .map((span) => span.text.trim())
+    .filter(Boolean);
+  const reasons = top?.reasons ?? [];
+  const specialReason = reasons.find(
+    (reason) =>
+      reason.startsWith("alternative:") ||
+      reason.startsWith("attribute_not_applicable:") ||
+      reason.startsWith("dangling_degree:")
+  );
+  if (unresolvedTexts.length > 0) {
+    const allCovered = unresolvedTexts.every((text) =>
+      unknownDiscoveryCovers(text, emitted)
+    );
+    if (allCovered && !specialReason) return null;
+  }
+
+  const danglingDegrees = danglingDegreeNeighbors(mention, main);
+  const reasonTag =
+    unresolvedTexts.length === 0
+      ? (specialReason ?? "needs_review")
+      : "";
+  const key = [
+    keyOf(phrase),
+    ...unresolvedTexts.map(keyOf).sort(),
+    ...(reasonTag ? [keyOf(reasonTag)] : []),
+  ].join("|");
+
+  return {
+    key,
+    span: unresolved[0] ?? mention.span,
+    payload: {
+      type: "RESOLUTION_REVIEW",
+      phrase,
+      conceptId,
+      mentionId: null,
+      reasons: [...reasons],
+      unresolved: unresolvedTexts,
+      ...(danglingDegrees.length > 0 ? { danglingDegrees } : {}),
     },
   };
 }

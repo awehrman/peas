@@ -99,7 +99,7 @@ describe.skipIf(!hasTestDatabase)("ingredient cards (integration)", () => {
       fixture<{ entries: ModifierSeedEntry[] }>("modifiers.seed.json").entries
     );
     await seedStarterFoods(
-      withReviewQueue(fixture<StarterFoodsSeed>("starter-foods.seed.json"))
+      withReviewQueue(fixture<StarterFoodsSeed>("starter-foods.test.json"))
     );
     userId = await createUser();
   });
@@ -146,6 +146,25 @@ describe.skipIf(!hasTestDatabase)("ingredient cards (integration)", () => {
       },
       ctx
     );
+    // Notes count even before promotion; recipe fields fill in once promoted.
+    expect(
+      await getIngredientCard(await conceptId("chicken thigh"))
+    ).toMatchObject({
+      referenceCount: 1,
+      references: [
+        {
+          reference: "1 lb chicken thighs",
+          noteId,
+          noteTitle: "Stew",
+          recipeId: null,
+          recipeTitle: null,
+        },
+      ],
+    });
+    const recipe = await prisma.recipe.create({
+      data: { title: "Stew", noteId },
+      select: { id: true },
+    });
 
     expect(
       await getIngredientCard(await conceptId("chicken thigh"))
@@ -158,7 +177,16 @@ describe.skipIf(!hasTestDatabase)("ingredient cards (integration)", () => {
         { relationshipType: "PART_OF", ingredient: { name: "chicken" } },
       ],
       referenceCount: 1,
-      references: [{ reference: "1 lb chicken thighs", noteTitle: "Stew" }],
+      canDelete: false,
+      references: [
+        {
+          reference: "1 lb chicken thighs",
+          noteId,
+          noteTitle: "Stew",
+          recipeId: recipe.id,
+          recipeTitle: "Stew",
+        },
+      ],
     });
     const chicken = await getIngredientCard(await conceptId("chicken"));
     expect(

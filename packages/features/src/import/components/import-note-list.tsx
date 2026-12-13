@@ -1,4 +1,3 @@
-"use client";
 
 import {
   type CSSProperties,
@@ -31,6 +30,7 @@ import { FixedSizeList, areEqual } from "react-window";
 
 import { AppLink } from "../../app-navigation";
 import { formatCount } from "../../dashboard/components/stat-charts";
+import { formatUnknownLinePercent } from "../../notes/unknown-line-percent";
 import {
   type ImportRow,
   type ImportRowStatus,
@@ -97,9 +97,8 @@ export function ImportNoteList({ rows, summary }: ImportNoteListProps): ReactNod
     <Card>
       <CardHeader>
         <CardTitle role="heading" aria-level={2}>
-          Notes
+          Recently Imported Notes
         </CardTitle>
-        <CardDescription>In the order they were added; rows update in place</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-3">
         <div
@@ -216,6 +215,9 @@ const NoteRowContent = memo(function NoteRowContent({
               <span className="sm:hidden">
                 {source ? " · " : ""}
                 {row.activity}
+                {row.unknownPercent !== null
+                  ? ` · ${formatUnknownLinePercent(row.unknownPercent)} unknown`
+                  : ""}
               </span>
             </>
           )}
@@ -224,9 +226,12 @@ const NoteRowContent = memo(function NoteRowContent({
 
       <div className="min-w-0 space-y-1.5 max-sm:hidden">
         <StepStrip steps={row.steps} />
-        <p className="truncate text-xs text-muted-foreground" title={row.activity}>
-          {row.activity}
-        </p>
+        <div className="flex items-baseline justify-between gap-2">
+          <p className="min-w-0 truncate text-xs text-muted-foreground" title={row.activity}>
+            {row.activity}
+          </p>
+          <UnknownPercentLabel row={row} />
+        </div>
       </div>
 
       <StatusIndicator status={row.status} progress={row.progress} hasIssues={row.hasIssues} />
@@ -272,6 +277,25 @@ function StepStrip({ steps }: { steps: ImportRow["steps"] }): ReactNode {
         />
       ))}
     </div>
+  );
+}
+
+function UnknownPercentLabel({ row }: { row: ImportRow }): ReactNode {
+  if (row.unknownPercent === null || row.parsedUnknownCount === null) return null;
+  const label = formatUnknownLinePercent(row.unknownPercent);
+  const title = `${row.parsedUnknownCount} ingredient ${
+    row.parsedUnknownCount === 1 ? "line" : "lines"
+  } with unknowns`;
+  return (
+    <span
+      className={cn(
+        "shrink-0 text-xs tabular-nums text-muted-foreground",
+        row.unknownPercent > 0 && "font-semibold text-warning-700"
+      )}
+      title={title}
+    >
+      {label} unknown
+    </span>
   );
 }
 

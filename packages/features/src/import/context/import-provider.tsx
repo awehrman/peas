@@ -1,4 +1,3 @@
-"use client";
 
 import { ActivityProvider } from "./activity";
 import { ContextErrorBoundary } from "./error-boundary";

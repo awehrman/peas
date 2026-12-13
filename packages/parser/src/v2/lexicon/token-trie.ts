@@ -55,7 +55,7 @@ export interface Lexicon {
 
 /**
  * Builds token tries over an in-memory snapshot. Conservative parsing uses
- * only ACTIVE entries; exploratory parsing also sees PROPOSED ones. Throws a
+ * only ACTIVE entries (ingredient FOOD names are ACTIVE as soon as created); exploratory parsing also sees PROPOSED ones (e.g. unapproved modifiers). Throws a
  * ZodError when an id is not a UUID or appears twice.
  */
 export function buildLexicon(snapshot: LexiconSnapshot): Lexicon {

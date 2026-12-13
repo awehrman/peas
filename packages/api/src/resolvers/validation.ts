@@ -16,7 +16,7 @@ export const recipeUpdateSchema = z.object({
   tags: z.array(z.string().trim().min(1).max(100)).max(50),
 });
 
-const optionalText = (max: number) =>
+export const optionalText = (max: number) =>
   z
     .string()
     .trim()

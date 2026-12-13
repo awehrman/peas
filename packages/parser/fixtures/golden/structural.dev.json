@@ -1,7 +1,7 @@
 [
   {
     "id": "coverage-001",
-    "input": "1½ cups flour",
+    "input": "1\u00bd cups flour",
     "tags": [
       "unicode-fraction"
     ],
@@ -17,7 +17,7 @@
   },
   {
     "id": "coverage-002",
-    "input": "1 ½ cups sugar",
+    "input": "1 \u00bd cups sugar",
     "tags": [
       "unicode-fraction"
     ],
@@ -33,7 +33,7 @@
   },
   {
     "id": "coverage-003",
-    "input": "⅓ cup milk",
+    "input": "\u2153 cup milk",
     "tags": [
       "unicode-fraction"
     ],
@@ -49,7 +49,7 @@
   },
   {
     "id": "coverage-004",
-    "input": "1⁄4 tsp nutmeg",
+    "input": "1\u20444 tsp nutmeg",
     "tags": [
       "unicode-fraction"
     ],
@@ -178,7 +178,7 @@
   },
   {
     "id": "coverage-012",
-    "input": "2–3 tbsp honey",
+    "input": "2\u20133 tbsp honey",
     "tags": [
       "range"
     ],
@@ -992,7 +992,7 @@
   },
   {
     "id": "corpus-008",
-    "input": "¼ teaspoon dry mustard",
+    "input": "\u00bc teaspoon dry mustard",
     "tags": [
       "corpus"
     ],
@@ -1351,7 +1351,7 @@
   },
   {
     "id": "corpus-029",
-    "input": "1 tablespoon beef base (or 1 cup beef stock reduced to about ⅓ cup)",
+    "input": "1 tablespoon beef base (or 1 cup beef stock reduced to about \u2153 cup)",
     "tags": [
       "corpus"
     ],
@@ -1362,7 +1362,7 @@
           "quantity": "1 tbsp",
           "phrase": "beef base",
           "parentheticals": [
-            "or 1 cup beef stock reduced to about ⅓ cup"
+            "or 1 cup beef stock reduced to about \u2153 cup"
           ]
         }
       ]
@@ -1615,7 +1615,7 @@
   },
   {
     "id": "corpus-045",
-    "input": "½ cup (120 ml) Madeira wine",
+    "input": "\u00bd cup (120 ml) Madeira wine",
     "tags": [
       "corpus"
     ],
@@ -1631,7 +1631,7 @@
   },
   {
     "id": "corpus-046",
-    "input": "½ cup chili powder",
+    "input": "\u00bd cup chili powder",
     "tags": [
       "corpus"
     ],
@@ -1647,7 +1647,7 @@
   },
   {
     "id": "corpus-047",
-    "input": "½ cup packed brown sugar",
+    "input": "\u00bd cup packed brown sugar",
     "tags": [
       "corpus"
     ],
@@ -1663,7 +1663,7 @@
   },
   {
     "id": "corpus-048",
-    "input": "½ medium white onion, small dice",
+    "input": "\u00bd medium white onion, small dice",
     "tags": [
       "corpus"
     ],
@@ -1680,7 +1680,7 @@
   },
   {
     "id": "corpus-049",
-    "input": "½ tsp ground black pepper, plus more to taste",
+    "input": "\u00bd tsp ground black pepper, plus more to taste",
     "tags": [
       "corpus"
     ],
@@ -1697,7 +1697,7 @@
   },
   {
     "id": "corpus-050",
-    "input": "⅓ cup molasses",
+    "input": "\u2153 cup molasses",
     "tags": [
       "corpus"
     ],
@@ -1713,7 +1713,7 @@
   },
   {
     "id": "corpus-051",
-    "input": "¼ cup BBQ Rub (this page)",
+    "input": "\u00bc cup BBQ Rub (this page)",
     "tags": [
       "corpus"
     ],
@@ -1732,7 +1732,7 @@
   },
   {
     "id": "corpus-052",
-    "input": "¼ cup dried currants",
+    "input": "\u00bc cup dried currants",
     "tags": [
       "corpus"
     ],
@@ -1748,7 +1748,7 @@
   },
   {
     "id": "corpus-053",
-    "input": "¼ cup olive oil",
+    "input": "\u00bc cup olive oil",
     "tags": [
       "corpus"
     ],
@@ -1764,7 +1764,7 @@
   },
   {
     "id": "corpus-054",
-    "input": "¼ cup water",
+    "input": "\u00bc cup water",
     "tags": [
       "corpus"
     ],
@@ -1780,7 +1780,7 @@
   },
   {
     "id": "corpus-055",
-    "input": "⅛ cup white sugar",
+    "input": "\u215b cup white sugar",
     "tags": [
       "corpus"
     ],
@@ -1860,7 +1860,7 @@
   },
   {
     "id": "corpus-060",
-    "input": "1⅓ cups sugar",
+    "input": "1\u2153 cups sugar",
     "tags": [
       "corpus"
     ],
@@ -2254,7 +2254,7 @@
   },
   {
     "id": "corpus-084",
-    "input": "2–3kg venison haunch, or leg of lamb, bone removed",
+    "input": "2\u20133kg venison haunch, or leg of lamb, bone removed",
     "tags": [
       "corpus"
     ],
@@ -2320,7 +2320,7 @@
   },
   {
     "id": "corpus-088",
-    "input": "2½ cups raspberry preserves",
+    "input": "2\u00bd cups raspberry preserves",
     "tags": [
       "corpus"
     ],
@@ -2550,7 +2550,7 @@
   },
   {
     "id": "corpus-102",
-    "input": "4 tbsp crème fraîche",
+    "input": "4 tbsp cre\u0300me frai\u0302che",
     "tags": [
       "corpus"
     ],
@@ -2559,7 +2559,7 @@
       "segments": [
         {
           "quantity": "4 tbsp",
-          "phrase": "crème fraîche"
+          "phrase": "cre\u0300me frai\u0302che"
         }
       ]
     }
@@ -2796,7 +2796,7 @@
   },
   {
     "id": "corpus-117",
-    "input": "8 oz (226 g) chèvre cheese, crumbled",
+    "input": "8 oz (226 g) ch\u00e8vre cheese, crumbled",
     "tags": [
       "corpus"
     ],
@@ -2805,7 +2805,7 @@
       "segments": [
         {
           "quantity": "8 oz | 226 g",
-          "phrase": "chèvre cheese",
+          "phrase": "ch\u00e8vre cheese",
           "trailing": "crumbled"
         }
       ]
@@ -2813,7 +2813,7 @@
   },
   {
     "id": "corpus-118",
-    "input": "800g–1kg (1lb 12oz–2lb 4oz) bone-in venison shoulder",
+    "input": "800g\u20131kg (1lb 12oz\u20132lb 4oz) bone-in venison shoulder",
     "tags": [
       "corpus"
     ],
@@ -2906,10 +2906,13 @@
       "status": "PARSED",
       "segments": [
         {
-          "phrase": "Finely grated zest of 1 orange grated zest of 1 orange"
+          "quantity": "1",
+          "phrase": "Finely grated zest",
+          "yieldFrom": "orange grated zest of 1 orange"
         }
       ]
-    }
+    },
+    "note": "Duplicated OCR-ish text; yield-from takes the first of-N, leaving the rest on the source phrase."
   },
   {
     "id": "corpus-124",
@@ -2958,7 +2961,9 @@
       "status": "PARSED",
       "segments": [
         {
-          "phrase": "Juice of 1 lemon",
+          "quantity": "1",
+          "phrase": "Juice",
+          "yieldFrom": "lemon",
           "parentheticals": [
             "optional"
           ]
@@ -2967,8 +2972,42 @@
     }
   },
   {
+    "id": "yield-from-001",
+    "input": "Zest and juice of 1 orange",
+    "tags": [
+      "yield-from"
+    ],
+    "expected": {
+      "status": "PARSED",
+      "segments": [
+        {
+          "quantity": "1",
+          "phrase": "Zest and juice",
+          "yieldFrom": "orange"
+        }
+      ]
+    }
+  },
+  {
+    "id": "yield-from-002",
+    "input": "Zest and juice of 1 lemon",
+    "tags": [
+      "yield-from"
+    ],
+    "expected": {
+      "status": "PARSED",
+      "segments": [
+        {
+          "quantity": "1",
+          "phrase": "Zest and juice",
+          "yieldFrom": "lemon"
+        }
+      ]
+    }
+  },
+  {
     "id": "corpus-127",
-    "input": "lemon 1, zested plus juice of ½",
+    "input": "lemon 1, zested plus juice of \u00bd",
     "tags": [
       "corpus"
     ],
@@ -2978,7 +3017,7 @@
         {
           "quantity": "1",
           "phrase": "lemon",
-          "trailing": "zested plus juice of ½"
+          "trailing": "zested plus juice of \u00bd"
         }
       ]
     }

@@ -20,19 +20,24 @@ import {
 import { LexiconPageContent, type LexiconPageData } from "../lexicon-list";
 
 const THIGH_ID = "00000000-0000-4000-8000-000000000010";
-const LEG_ID = "00000000-0000-4000-8000-000000000011";
 const GREEN = "00000000-0000-4000-8000-0000000000a1";
 const UNRIPE = "00000000-0000-4000-8000-0000000000a2";
 const CHOP = "00000000-0000-4000-8000-0000000000b1";
 
+const COLOR_DEF = "00000000-0000-4000-8000-0000000000d1";
+const RIPENESS_DEF = "00000000-0000-4000-8000-0000000000d2";
+
 const vocabulary: TeachVocabulary = {
-  definitions: [],
+  definitions: [
+    { id: COLOR_DEF, key: "color", name: "Color" },
+    { id: RIPENESS_DEF, key: "ripeness", name: "Ripeness" },
+  ],
   attributeValues: [
     {
       id: GREEN,
       key: "green",
       label: "Green",
-      definitionId: "d1",
+      definitionId: COLOR_DEF,
       definitionKey: "color",
       definitionName: "Color",
     },
@@ -40,7 +45,7 @@ const vocabulary: TeachVocabulary = {
       id: UNRIPE,
       key: "unripe",
       label: "Unripe",
-      definitionId: "d2",
+      definitionId: RIPENESS_DEF,
       definitionKey: "ripeness",
       definitionName: "Ripeness",
     },
@@ -119,9 +124,7 @@ function editing(affected = 0) {
       },
     })),
     onPreview: vi.fn(async () => preview(affected)),
-    onSearchConcepts: vi.fn(async () => [
-      { id: LEG_ID, canonicalName: "chicken leg", status: "VERIFIED" as const },
-    ]),
+    onSearchConcepts: vi.fn(async () => []),
   } satisfies LexiconEditing;
 }
 
@@ -181,6 +184,30 @@ describe("entry decisions", () => {
       role: "PREPARATION",
       preparationId: CHOP,
     });
+    expect(
+      newEntryPayload({
+        text: "cooked",
+        role: "ATTRIBUTE",
+        target: "",
+        targetLabel: "",
+        kind: "ALIAS",
+        status: "ACTIVE",
+        attributeMode: "new_dimension",
+        newDefinitionKey: "heat_treatment",
+        newDefinitionName: "Heat treatment",
+        newValueKey: "cooked",
+        newValueLabel: "Cooked",
+      })
+    ).toEqual({
+      type: "CLASSIFY_MODIFIER",
+      token: "cooked",
+      role: "ATTRIBUTE",
+      newAttribute: {
+        newDefinition: { key: "heat_treatment", name: "Heat treatment" },
+        key: "cooked",
+        label: "Cooked",
+      },
+    });
   });
 });
 
@@ -199,7 +226,7 @@ describe("LexiconPageContent editing", () => {
     ).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Show retired" })).toHaveAttribute(
       "href",
-      "/lexicon?retired=1"
+      "/teach/lexicon?retired=1"
     );
   });
 
@@ -232,20 +259,30 @@ describe("LexiconPageContent editing", () => {
     expect(screen.queryByRole("form")).not.toBeInTheDocument();
   });
 
-  it("asks before retiring an entry that changes stored mentions, and restores a retired one", async () => {
+  it("asks before retiring a modifier that changes stored mentions, and leaves ingredient names read-only", async () => {
     const actions = editing(3);
     renderPage(actions, true);
     expect(screen.getByText("retired")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Hide retired" })).toHaveAttribute(
       "href",
-      "/lexicon"
+      "/teach/lexicon"
     );
+    expect(
+      screen.queryByRole("button", {
+        name: "Edit chicken thighs (ingredient name)",
+      })
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Delete chicken thighs" })
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "Edit on Ingredients" })
+    ).toHaveAttribute("href", `/ingredients?id=${THIGH_ID}`);
 
     fireEvent.click(
-      screen.getByRole("button", { name: "Edit chicken thighs (food)" })
+      screen.getByRole("button", { name: "Edit green (attribute)" })
     );
-    const form = screen.getByRole("form", { name: "Edit “chicken thighs”" });
-    expect(within(form).getByText("chicken thigh")).toBeInTheDocument();
+    const form = screen.getByRole("form", { name: "Edit “green”" });
     fireEvent.change(within(form).getByRole("combobox", { name: "Status" }), {
       target: { value: "DEPRECATED" },
     });
@@ -261,47 +298,79 @@ describe("LexiconPageContent editing", () => {
         expect.objectContaining({
           type: "EDIT_ENTRY",
           status: "DEPRECATED",
-          conceptId: THIGH_ID,
-          kind: "PLURAL",
+          attributeValueId: GREEN,
         }),
         null
       )
     );
   });
 
-  it("repoints a food name to another concept through the food picker", async () => {
-    const actions = editing();
+  it("deletes an entry with RETIRE_ENTRY after impact confirmation", async () => {
+    const actions = editing(2);
+    actions.onApplyDecision = vi.fn(async () => ({
+      success: true as const,
+      data: {
+        summary: "Deleted “green”",
+        mentionsUpdated: 2,
+        needsBackgroundReinterpret: false,
+        reinterpretCommand: null,
+      },
+    }));
     renderPage(actions);
-    fireEvent.click(
-      screen.getByRole("button", { name: "Edit chicken thighs (food)" })
-    );
-    const form = screen.getByRole("form", { name: "Edit “chicken thighs”" });
-    fireEvent.click(
-      within(form).getByRole("button", {
-        name: "Change the food (now chicken thigh)",
-      })
-    );
-    expect(within(form).getByRole("button", { name: "Save" })).toBeDisabled();
-    fireEvent.change(within(form).getByRole("combobox", { name: "Food" }), {
-      target: { value: "leg" },
+    fireEvent.click(screen.getByRole("button", { name: "Delete green" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "This changes how 2 mentions read",
     });
-    fireEvent.mouseDown(
-      await screen.findByRole(
-        "option",
-        { name: "chicken leg" },
-        { timeout: 2000 }
-      )
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Save and update lines" })
     );
-    fireEvent.click(within(form).getByRole("button", { name: "Save" }));
     await waitFor(() =>
       expect(actions.onApplyDecision).toHaveBeenCalledWith(
-        expect.objectContaining({ conceptId: LEG_ID }),
+        {
+          type: "RETIRE_ENTRY",
+          entryId: page.items[1]!.id,
+        },
         null
       )
     );
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "Deleted “green”"
+    );
   });
 
-  it("adds a new modifier entry and cancels without saving", async () => {
+  it("marks active rows that share the same text on the page", () => {
+    const actions = editing();
+    render(
+      (
+        <AppNavigationProvider push={vi.fn()}>
+          <LexiconPageContent
+            data={{
+              ...page,
+              items: [
+                page.items[1]!,
+                {
+                  id: "00000000-0000-4000-8000-000000000099",
+                  text: "green",
+                  role: "COMMENT",
+                  kind: null,
+                  status: "ACTIVE",
+                  targetLabel: "comment",
+                  conceptId: null,
+                  valueKey: "comment",
+                },
+              ],
+              total: 2,
+            }}
+            role={null}
+            editing={actions}
+          />
+        </AppNavigationProvider>
+      ) as ReactNode
+    );
+    expect(screen.getAllByText("same text")).toHaveLength(2);
+  });
+
+  it("adds a new modifier entry without offering ingredient names, and cancels without saving", async () => {
     const actions = editing();
     renderPage(actions);
     fireEvent.click(screen.getByRole("button", { name: "Add entry" }));
@@ -315,6 +384,11 @@ describe("LexiconPageContent editing", () => {
     expect(
       within(form).queryByRole("combobox", { name: "Status" })
     ).not.toBeInTheDocument();
+    expect(
+      within(form)
+        .getByRole("combobox", { name: "Role" })
+        .querySelector('option[value="FOOD"]')
+    ).toBeNull();
     fireEvent.change(within(form).getByRole("textbox", { name: "Text" }), {
       target: { value: "roughly" },
     });
@@ -332,6 +406,48 @@ describe("LexiconPageContent editing", () => {
           token: "roughly",
           role: "DEGREE",
           valueKey: "rough",
+        },
+        null
+      )
+    );
+  });
+
+  it("adds an attribute by creating a new dimension and value", async () => {
+    const actions = editing();
+    renderPage(actions);
+    fireEvent.click(screen.getByRole("button", { name: "Add entry" }));
+    const form = screen.getByRole("form", { name: "New lexicon entry" });
+    fireEvent.change(within(form).getByRole("textbox", { name: "Text" }), {
+      target: { value: "cooked" },
+    });
+    fireEvent.change(
+      within(form).getByRole("combobox", { name: "Attribute meaning" }),
+      { target: { value: "new_dimension" } }
+    );
+    fireEvent.change(within(form).getByLabelText("Dimension name"), {
+      target: { value: "Heat treatment" },
+    });
+    fireEvent.change(within(form).getByLabelText("Dimension key"), {
+      target: { value: "heat_treatment" },
+    });
+    fireEvent.change(within(form).getByLabelText("Value label"), {
+      target: { value: "Cooked" },
+    });
+    fireEvent.change(within(form).getByLabelText("Value key"), {
+      target: { value: "cooked" },
+    });
+    fireEvent.click(within(form).getByRole("button", { name: "Add entry" }));
+    await waitFor(() =>
+      expect(actions.onApplyDecision).toHaveBeenCalledWith(
+        {
+          type: "CLASSIFY_MODIFIER",
+          token: "cooked",
+          role: "ATTRIBUTE",
+          newAttribute: {
+            newDefinition: { key: "heat_treatment", name: "Heat treatment" },
+            key: "cooked",
+            label: "Cooked",
+          },
         },
         null
       )

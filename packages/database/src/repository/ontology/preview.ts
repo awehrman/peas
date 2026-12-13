@@ -354,3 +354,63 @@ export async function reinterpretAffected(
     needsBackgroundReinterpret: false,
   };
 }
+
+/**
+ * Reprocesses lines whose text matches any of the phrases (e.g. new unit aliases). Uses the current snapshot so grammar/units changes apply. Same limit behavior as reinterpretAffected.
+ *
+ * @example
+ * await reprocessAffectedPhrases(["pat", "pats"]) // { linesReprocessed: 3, ... }
+ */
+export async function reprocessAffectedPhrases(
+  phrases: readonly string[],
+  { limit = 1000 }: { limit?: number } = {}
+): Promise<ReinterpretResult> {
+  const scope: DecisionScope = {
+    phrases: [...phrases],
+    conceptIds: [],
+    mentionIds: [],
+  };
+  if (scope.phrases.length === 0)
+    return {
+      scope,
+      linesReprocessed: 0,
+      mentionsChanged: 0,
+      needsBackgroundReinterpret: false,
+    };
+
+  const snapshot = await loadResolverSnapshot();
+  const context = buildResolverContext(snapshot);
+  const affected = await findAffectedMentions(scope, context, {
+    limit: limit * 4 + 1,
+  });
+  const lineIds = [...new Set(affected.map((mention) => mention.parsedLineId))];
+  if (lineIds.length > limit)
+    return {
+      scope,
+      linesReprocessed: 0,
+      mentionsChanged: 0,
+      needsBackgroundReinterpret: true,
+    };
+  if (lineIds.length === 0)
+    return {
+      scope,
+      linesReprocessed: 0,
+      mentionsChanged: 0,
+      needsBackgroundReinterpret: false,
+    };
+
+  const lines: LineToProcess[] = await prisma.parsedIngredientLine.findMany({
+    where: { id: { in: lineIds } },
+    select: { id: true, reference: true, noteId: true },
+  });
+  const result = await prisma.$transaction(
+    (tx) => processLines(tx, lines, context),
+    { timeout: 120_000, maxWait: 10_000 }
+  );
+  return {
+    scope,
+    linesReprocessed: result.lines,
+    mentionsChanged: result.mentionsChanged,
+    needsBackgroundReinterpret: false,
+  };
+}

@@ -8,7 +8,7 @@ export interface NavigationItem {
   adminOnly?: boolean;
   /** Shown to whoever may curate food knowledge (see `canCurateKnowledge` in the web app). */
   curatorOnly?: boolean;
-  /** Other sections that light this item up, e.g. Knowledge for /concepts and /lexicon. */
+  /** Other sections that light this item up (rarely needed once nested under the parent href). */
   activePaths?: string[];
 }
 

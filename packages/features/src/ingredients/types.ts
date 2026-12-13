@@ -180,13 +180,33 @@ export interface IngredientDetail {
   /** Category names, alphabetical. */
   categories: string[];
   tags: string[];
+  /** Active note lines that mention it (includes notes not yet promoted to recipes). */
   referenceCount: number;
+  /** Soft-delete is allowed when there are no line mentions and it is not a base for others. */
+  canDelete: boolean;
   references: {
     id: string;
     reference: string;
-    noteId: string | null;
+    noteId: string;
     noteTitle: string | null;
+    recipeId: string | null;
+    recipeTitle: string | null;
   }[];
+  /** Notes/recipes whose ingredient blocks define this composed food. */
+  definedIn: {
+    id: string;
+    noteId: string;
+    noteTitle: string | null;
+    recipeId: string | null;
+    recipeTitle: string | null;
+    blockIndex: number;
+  }[];
+  /** Optional whole-recipe formula linked via composedRecipeId. */
+  composedRecipe: {
+    id: string;
+    title: string;
+    noteId: string;
+  } | null;
 }
 
 export interface IngredientSaveInput {

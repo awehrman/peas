@@ -2,9 +2,12 @@ import path from "path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import {
+  assertPathInsideRoot,
   getLocalImageDir,
   getLocalImageRoot,
   getLocalImageUrl,
+  toSafePathSegment,
+  toSafeUploadFilename,
 } from "../../image/local-storage";
 
 describe("local image storage", () => {
@@ -54,5 +57,21 @@ describe("local image storage", () => {
     );
     expect(() => getLocalImageUrl("/srv/media")).toThrow();
     expect(() => getLocalImageUrl("")).toThrow();
+  });
+
+  it("sanitizes path segments and upload filenames", () => {
+    expect(toSafePathSegment("../../etc/passwd")).toBe("______etc_passwd");
+    expect(toSafeUploadFilename("../../etc/passwd.html")).toBe("passwd.html");
+    expect(toSafeUploadFilename("My Recipe.html")).toBe("My_Recipe.html");
+    expect(toSafeUploadFilename("..")).toBe("upload.bin");
+  });
+
+  it("asserts resolved paths stay under a root", () => {
+    expect(assertPathInsideRoot("/srv/uploads", "/srv/uploads/a.html")).toBe(
+      path.resolve("/srv/uploads/a.html")
+    );
+    expect(() =>
+      assertPathInsideRoot("/srv/uploads", "/srv/uploads/../secret")
+    ).toThrow(/escapes upload root/);
   });
 });

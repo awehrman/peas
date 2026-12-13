@@ -1,4 +1,3 @@
-"use client";
 
 import { type ReactNode, useId, useState } from "react";
 
@@ -7,12 +6,17 @@ import { Badge, Button, Label, cn } from "@peas/components";
 import { AppLink, useAppNavigation } from "../app-navigation";
 import { formatCount } from "../dashboard/components/stat-charts";
 import {
+  composedHeadingFromProposal,
+  composeNoteHref,
+} from "../notes/compose-note-href";
+import {
   ConfirmDialog,
   type MutationAction,
   PageLinks,
   formatDate,
   useMutation,
 } from "../shared";
+import { StructureRulesPanel } from "./structure-rules";
 
 export const STRUCTURE_LABELS = [
   "INGREDIENT",
@@ -169,6 +173,8 @@ export function StructureReviewPageContent({
           {formatCount(data.counts.decided)} decided.
         </p>
       </header>
+
+      <StructureRulesPanel />
 
       <div className="flex flex-wrap items-end gap-4">
         <nav aria-label="Structure review status">
@@ -352,81 +358,113 @@ function ProposalCard({
         ))}
       </ul>
 
-      {isOpen ? (
-        <div className="flex flex-wrap items-end gap-2">
-          <Button
-            type="button"
-            size="sm"
-            disabled={decide.isPending}
-            onClick={() => void decide.run(proposal.id, { action: "APPROVE" })}
-          >
-            Approve
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            disabled={decide.isPending}
-            onClick={() => void decide.run(proposal.id, { action: "REJECT" })}
-          >
-            Not this
-          </Button>
-          <div className="flex items-end gap-2">
-            <div className="flex flex-col gap-1">
-              <Label htmlFor={changeId} className="text-xs">
-                Change to
-              </Label>
-              <select
-                id={changeId}
-                value={changeTo}
-                onChange={(event) =>
-                  setChangeTo(event.target.value as StructureLabel)
-                }
-                className="h-8 rounded-md border border-greyscale-300 bg-white px-2 text-sm"
-              >
-                {STRUCTURE_LABELS.map((label) => (
-                  <option key={label} value={label}>
-                    {describeStructureLabel(label)}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              disabled={decide.isPending}
-              onClick={() =>
-                void decide.run(proposal.id, {
-                  action: "CHANGE",
-                  label: changeTo,
-                })
-              }
-            >
-              Apply
-            </Button>
-          </div>
-        </div>
-      ) : (
-        <div className="flex flex-wrap items-center gap-3 text-sm">
-          <span>
-            {proposal.status === "REJECTED"
-              ? "Kept as filed"
-              : `Filed as ${describeStructureLabel(proposal.decidedLabel ?? "")}`}
-            {proposal.decidedBy ? ` by ${proposal.decidedBy}` : ""}
-            {proposal.decidedAt ? ` on ${formatDate(proposal.decidedAt)}` : ""}
-          </span>
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            disabled={undo.isPending}
-            onClick={() => void undo.run(proposal.id)}
-          >
-            Undo
-          </Button>
-        </div>
-      )}
+      {(() => {
+        const headingText = composedHeadingFromProposal(proposal);
+        const composeHref = headingText
+          ? composeNoteHref(proposal.noteId, headingText)
+          : null;
+        return (
+          <>
+            {isOpen ? (
+              <div className="flex flex-wrap items-end gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={decide.isPending}
+                  onClick={() =>
+                    void decide.run(proposal.id, { action: "APPROVE" })
+                  }
+                >
+                  Approve
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={decide.isPending}
+                  onClick={() =>
+                    void decide.run(proposal.id, { action: "REJECT" })
+                  }
+                >
+                  Not this
+                </Button>
+                <div className="flex items-end gap-2">
+                  <div className="flex flex-col gap-1">
+                    <Label htmlFor={changeId} className="text-xs">
+                      Change to
+                    </Label>
+                    <select
+                      id={changeId}
+                      value={changeTo}
+                      onChange={(event) =>
+                        setChangeTo(event.target.value as StructureLabel)
+                      }
+                      className="h-8 rounded-md border border-greyscale-300 bg-white px-2 text-sm"
+                    >
+                      {STRUCTURE_LABELS.map((label) => (
+                        <option key={label} value={label}>
+                          {describeStructureLabel(label)}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={decide.isPending}
+                    onClick={() =>
+                      void decide.run(proposal.id, {
+                        action: "CHANGE",
+                        label: changeTo,
+                      })
+                    }
+                  >
+                    Apply
+                  </Button>
+                </div>
+                {composeHref ? (
+                  <AppLink
+                    href={composeHref}
+                    className="text-sm text-primary underline underline-offset-2"
+                  >
+                    Mark as composed food
+                  </AppLink>
+                ) : null}
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-center gap-3 text-sm">
+                <span>
+                  {proposal.status === "REJECTED"
+                    ? "Kept as filed"
+                    : `Filed as ${describeStructureLabel(proposal.decidedLabel ?? "")}`}
+                  {proposal.decidedBy ? ` by ${proposal.decidedBy}` : ""}
+                  {proposal.decidedAt
+                    ? ` on ${formatDate(proposal.decidedAt)}`
+                    : ""}
+                </span>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={undo.isPending}
+                  onClick={() => void undo.run(proposal.id)}
+                >
+                  Undo
+                </Button>
+                {composeHref ? (
+                  <AppLink
+                    href={composeHref}
+                    className="text-primary underline underline-offset-2"
+                  >
+                    Mark as composed food
+                  </AppLink>
+                ) : null}
+              </div>
+            )}
+          </>
+        );
+      })()}
       {error ? (
         <p role="alert" className="text-sm text-destructive">
           {error}

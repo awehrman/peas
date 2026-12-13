@@ -1,4 +1,3 @@
-"use client";
 
 import { AddableLabel } from "./addable-label";
 import { RemovableList } from "./removable-list";

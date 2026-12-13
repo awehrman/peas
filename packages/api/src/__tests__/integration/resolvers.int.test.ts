@@ -76,6 +76,34 @@ describe.skipIf(!hasTestDatabase)(
         ]);
       });
 
+      it("hides notes that have been promoted to recipes", async () => {
+        const { noteId: inboxId } = await createNote("Still an inbox note", [
+          "1 cup flour",
+        ]);
+        const { noteId: promotedId } = await createNote("Already a recipe", [
+          "2 cups beans",
+        ]);
+
+        const promoted = await execute<{
+          promoteNoteToRecipe: { success: boolean; recipeId: string };
+        }>(
+          server,
+          user,
+          `mutation ($noteId: ID!) { promoteNoteToRecipe(noteId: $noteId) { success recipeId } }`,
+          { noteId: promotedId }
+        );
+        expect(promoted.data?.promoteNoteToRecipe.success).toBe(true);
+
+        const listed = await execute<{
+          notes: { total: number; items: { id: string; title: string }[] };
+        }>(server, user, "{ notes { total items { id title } } }");
+
+        expect(listed.data?.notes.total).toBe(1);
+        expect(listed.data?.notes.items.map((note) => note.id)).toEqual([
+          inboxId,
+        ]);
+      });
+
       it("records a line review and returns the refreshed note", async () => {
         const { noteId, lineIds } = await createNote("Weeknight Chili", [
           "2 cups beans",

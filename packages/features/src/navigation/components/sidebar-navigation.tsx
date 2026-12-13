@@ -1,4 +1,3 @@
-"use client";
 
 import { NavigationItemsList } from "./navigation-items-list";
 import { NavigationToggle } from "./navigation-toggle";
@@ -130,7 +129,7 @@ function SidebarNavigationComponent({
   return (
     <aside
       className={cn(
-        "bg-navigation border-r border-border relative group h-screen min-h-screen",
+        "bg-navigation border-r border-border relative group h-full min-h-0 shrink-0",
         NAVIGATION_CONSTANTS.SIDEBAR_TRANSITION,
         sidebarWidthClass
       )}

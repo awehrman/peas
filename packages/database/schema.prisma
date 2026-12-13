@@ -138,6 +138,8 @@ model Note {
   categoryMemberships NoteCategory[]
   duplicateCandidates DuplicateCandidate[] @relation("DuplicateIncoming")
   duplicateOf         DuplicateCandidate[] @relation("DuplicateExisting")
+  /// Ingredient blocks marked as definitions of composed foods (e.g. Cumberland sauce).
+  components          NoteComponent[]
 
   tags Tag[]
 
@@ -152,6 +154,32 @@ model Note {
   @@index([contentHash])
   @@index([archivedAt])
   @@index([importId]) // Index for import tracking and upserts
+}
+
+/// An ingredient block on a note that defines a composed food (sub-recipe section).
+/// Span is the blank-line block (`blockIndex`); optional heading is a SECTION_HEADING line in that block.
+model NoteComponent {
+  id String @id @default(cuid())
+
+  note   Note   @relation(fields: [noteId], references: [id], onDelete: Cascade)
+  noteId String
+
+  /// ParsedIngredientLine.blockIndex covered by this component.
+  blockIndex Int
+
+  /// Optional SECTION_HEADING line that titles the block.
+  headingLine   ParsedIngredientLine? @relation(fields: [headingLineId], references: [id], onDelete: SetNull)
+  headingLineId String?
+
+  concept   FoodConcept @relation(fields: [conceptId], references: [id], onDelete: Cascade)
+  conceptId String      @db.Uuid
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([noteId, blockIndex])
+  @@index([conceptId])
+  @@index([headingLineId])
 }
 
 enum DuplicateKind {
@@ -422,6 +450,9 @@ model ParsedIngredientLine {
 
   Note   Note?   @relation(fields: [noteId], references: [id], onDelete: Cascade)
   noteId String?
+
+  /// When this line is the SECTION_HEADING for a NoteComponent.
+  componentHeadings NoteComponent[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -811,6 +842,9 @@ enum LexiconRole {
   DEGREE
   MEASUREMENT_MODIFIER
   INSTRUCTION
+  COMMENT
+  /// Compositional part/product head (zest, juice, thigh) — not a food by itself.
+  FOOD_PART
 }
 
 enum LexiconTermKind {
@@ -883,6 +917,8 @@ enum DiscoveryType {
   RELATIONSHIP_SUGGESTION
   STRUCTURAL_PATTERN
   VERIFIED_DRIFT
+  GRAMMAR_REVIEW
+  RESOLUTION_REVIEW
 }
 
 enum DiscoveryStatus {
@@ -901,6 +937,8 @@ enum DecisionType {
   ADD_RELATIONSHIP
   MARK_AMBIGUOUS
   IGNORE_TOKEN
+  FLAG_GRAMMAR_REVIEW
+  RETIRE_ENTRY
   REJECT
   MERGE_CONCEPTS
   CORRECT_MENTION
@@ -947,6 +985,8 @@ model FoodConcept {
   mergedMerges      ConceptMergeRecord[]      @relation("MergeMerged")
   legacyMappings    LegacyIngredientMapping[]
   recipeCategories  Category[]
+  /// Notes whose ingredient blocks define this composed food.
+  noteComponents    NoteComponent[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -1053,6 +1093,37 @@ model PreparationOperation {
 
   entries      LexiconEntry[]
   preparations MentionPreparation[]
+}
+
+enum UnitDimension {
+  MASS
+  VOLUME
+  COUNT
+  PACKAGE
+  LENGTH
+}
+
+enum MeasureUnitStatus {
+  ACTIVE
+  DEPRECATED
+}
+
+/// A measure the grammar matches (cup, tbsp, pat). Seeded from the parser UNIT_TABLE; curators can add units and set display on /teach/units.
+model MeasureUnit {
+  id                   String            @id
+  dimension            UnitDimension
+  /// Preferred spelling when rendering ("tsp", "fl oz"); null derives from id.
+  display              String?
+  aliases              String[]
+  caseSensitiveAliases String[]          @default([])
+  abbreviations        String[]          @default([])
+  /// True when inserted from the parser UNIT_TABLE seed.
+  builtin              Boolean           @default(false)
+  status               MeasureUnitStatus @default(ACTIVE)
+  createdAt            DateTime          @default(now())
+  updatedAt            DateTime          @updatedAt
+
+  @@index([status, dimension])
 }
 
 /// Directed edge from the more specific concept (source) to the more general or originating one (target).

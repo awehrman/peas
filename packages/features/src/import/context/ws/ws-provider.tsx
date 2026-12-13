@@ -1,4 +1,3 @@
-"use client";
 
 import { defaultWsState, wsReducer } from "./ws-reducer";
 

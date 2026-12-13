@@ -1,10 +1,9 @@
-import { generatePlural } from "./plural.js";
 import type { DecisionPayload } from "./schemas.js";
 
 import type { LexiconRole } from "../ast/types.js";
 import { entryMatchKey } from "../lexicon/token-trie.js";
 import type { LexiconTermKind } from "../ontology/types.js";
-import { NOISE_VALUE_KEY } from "../ontology/vocabulary.js";
+import { COMMENT_VALUE_KEY } from "../ontology/vocabulary.js";
 import type { ResolverSnapshot } from "../resolve/context.js";
 
 type SnapshotEntry = ResolverSnapshot["entries"][number];
@@ -41,28 +40,57 @@ export function entryTargetKey(
   }
 }
 
+/** Roles that allow only one ACTIVE meaning per matchKey (attributes and foods may share spelling). */
+export const EXCLUSIVE_MATCH_ROLES = new Set<LexiconRole>([
+  "PREPARATION",
+  "DEGREE",
+  "MEASUREMENT_MODIFIER",
+  "INSTRUCTION",
+  "COMMENT",
+  "FOOD_PART",
+]);
+
+const EXCLUSIVE_ROLE_LABELS: Record<string, string> = {
+  PREPARATION: "preparation",
+  DEGREE: "degree",
+  MEASUREMENT_MODIFIER: "measure word",
+  INSTRUCTION: "instruction",
+  COMMENT: "comment",
+  FOOD_PART: "part / product word",
+};
+
+/** User-facing error when a second ACTIVE exclusive-role entry would share a matchKey. */
+export function exclusiveRoleConflictMessage(
+  text: string,
+  role: LexiconRole
+): string {
+  const label = EXCLUSIVE_ROLE_LABELS[role] ?? role.toLowerCase();
+  return `“${text.trim()}” is already taught as a ${label}; delete it first or edit that entry`;
+}
+
+/** True when `role` may have only one ACTIVE target per matchKey. */
+export function isExclusiveMatchRole(role: LexiconRole): boolean {
+  return EXCLUSIVE_MATCH_ROLES.has(role);
+}
+
 /**
- * The FOOD entries a phrase decision creates: the phrase itself plus a generated plural when there is one.
+ * The FOOD entry a phrase decision creates. Plural spellings are only stored when a CREATE_CONCEPT (or edit) supplies them explicitly — never invented from a singular phrase.
  *
  * @example
  * foodEntriesFor("confectioners sugar", <powdered sugar>, "ALIAS")
- * // [{ text: "confectioners sugar", kind: "ALIAS", ... }, { text: "confectioners sugars", kind: "PLURAL", ... }] (no plural for mass nouns)
+ * // [{ text: "confectioners sugar", kind: "ALIAS", ... }]
  */
 export function foodEntriesFor(
   phrase: string,
   conceptId: string,
   kind: LexiconTermKind
 ): SnapshotEntryInput[] {
-  const entries: SnapshotEntryInput[] = [
-    { text: phrase, role: "FOOD", kind, conceptId },
-  ];
-  const plural = generatePlural(phrase);
-  if (plural && entryMatchKey(plural) !== entryMatchKey(phrase))
-    entries.push({ text: plural, role: "FOOD", kind: "PLURAL", conceptId });
-  return entries;
+  return [{ text: phrase, role: "FOOD", kind, conceptId }];
 }
 
-/** The entries CREATE_CONCEPT adds: CANONICAL, an ALIAS when the phrase differs, and a PLURAL. */
+/**
+ * The entries CREATE_CONCEPT adds: CANONICAL, an ALIAS when the phrase differs, and an explicit PLURAL when provided. Omit or null `plural` to create no plural entry (do not invent one).
+ */
 export function createConceptEntries(
   payload: Extract<DecisionPayload, { type: "CREATE_CONCEPT" }>,
   conceptId: string
@@ -71,16 +99,20 @@ export function createConceptEntries(
     { text: payload.canonicalName, role: "FOOD", kind: "CANONICAL", conceptId },
   ];
   const keys = new Set([entryMatchKey(payload.canonicalName)]);
-  if (!keys.has(entryMatchKey(payload.phrase))) {
+  const plural = payload.plural?.trim() ? payload.plural.trim() : null;
+  const phraseKey = entryMatchKey(payload.phrase);
+  if (!keys.has(phraseKey)) {
+    // Source phrase that is the plural spelling becomes PLURAL, not a redundant ALIAS.
+    const phraseIsPlural =
+      plural !== null && phraseKey === entryMatchKey(plural);
     entries.push({
       text: payload.phrase,
       role: "FOOD",
-      kind: "ALIAS",
+      kind: phraseIsPlural ? "PLURAL" : "ALIAS",
       conceptId,
     });
-    keys.add(entryMatchKey(payload.phrase));
+    keys.add(phraseKey);
   }
-  const plural = payload.plural ?? generatePlural(payload.canonicalName);
   if (plural && !keys.has(entryMatchKey(plural)))
     entries.push({ text: plural, role: "FOOD", kind: "PLURAL", conceptId });
   return entries;
@@ -96,8 +128,8 @@ export function modifierEntryFor(
   if (payload.type === "IGNORE_TOKEN")
     return {
       text: payload.token,
-      role: "INSTRUCTION",
-      valueKey: NOISE_VALUE_KEY,
+      role: "COMMENT",
+      valueKey: COMMENT_VALUE_KEY,
     };
   return {
     text: payload.token,
@@ -141,6 +173,72 @@ export function editedEntryFor(
   };
 }
 
+type ClassifyModifier = Extract<DecisionPayload, { type: "CLASSIFY_MODIFIER" }>;
+
+/** Materialize newAttribute / newPreparation into ids on the snapshot vocabulary. */
+function resolveClassifyInSnapshot(
+  snapshot: ResolverSnapshot,
+  payload: ClassifyModifier,
+  newId: () => string
+): ClassifyModifier {
+  if (payload.role === "ATTRIBUTE" && payload.newAttribute) {
+    let definition = payload.newAttribute.definitionId
+      ? snapshot.vocabulary.definitions.find(
+          (row) => row.id === payload.newAttribute!.definitionId
+        )
+      : undefined;
+    if (!definition && payload.newAttribute.newDefinition) {
+      definition = snapshot.vocabulary.definitions.find(
+        (row) => row.key === payload.newAttribute!.newDefinition!.key
+      );
+      if (!definition) {
+        definition = {
+          id: newId(),
+          key: payload.newAttribute.newDefinition.key,
+          name: payload.newAttribute.newDefinition.name,
+          values: [],
+        };
+        snapshot.vocabulary.definitions.push(definition);
+      }
+    }
+    let attributeValueId = definition?.values.find(
+      (value) => value.key === payload.newAttribute!.key
+    )?.id;
+    if (!attributeValueId && definition) {
+      attributeValueId = newId();
+      definition.values.push({
+        id: attributeValueId,
+        key: payload.newAttribute.key,
+        label: payload.newAttribute.label,
+      });
+    }
+    return {
+      ...payload,
+      attributeValueId: attributeValueId ?? payload.attributeValueId,
+      newAttribute: undefined,
+    };
+  }
+  if (payload.role === "PREPARATION" && payload.newPreparation) {
+    let preparationId = snapshot.vocabulary.preparations.find(
+      (row) => row.key === payload.newPreparation!.key
+    )?.id;
+    if (!preparationId) {
+      preparationId = newId();
+      snapshot.vocabulary.preparations.push({
+        id: preparationId,
+        key: payload.newPreparation.key,
+        label: payload.newPreparation.label,
+      });
+    }
+    return {
+      ...payload,
+      preparationId,
+      newPreparation: undefined,
+    };
+  }
+  return payload;
+}
+
 /** A random UUID for rows that exist only in a preview snapshot. */
 function randomUuid(): string {
   const crypto = (globalThis as { crypto?: { randomUUID?: () => string } })
@@ -172,14 +270,19 @@ export function applyDecisionToSnapshot(
   { newId = randomUuid }: ApplyToSnapshotOptions = {}
 ): ResolverSnapshot {
   const copy = JSON.parse(JSON.stringify(snapshot)) as ResolverSnapshot;
-  const next: Required<ResolverSnapshot> = {
+  // Keep `units` absent when the input omitted them so no-op decisions only bump revision;
+  // buildResolverContext still falls back to UNIT_TABLE for parsing.
+  const next = {
     ...copy,
     priorVerifiedShare: copy.priorVerifiedShare ?? {},
     revision: snapshot.revision + 1,
-  };
+  } as Required<ResolverSnapshot>;
 
-  /** Makes the entry ACTIVE, adding it when missing, and returns it. */
-  const ensureEntry = (input: SnapshotEntryInput): SnapshotEntry => {
+  /** Adds the entry or sets its status (ACTIVE by default), and returns it. */
+  const ensureEntry = (
+    input: SnapshotEntryInput,
+    status: "ACTIVE" | "PROPOSED" = "ACTIVE"
+  ): SnapshotEntry => {
     const matchKey = entryMatchKey(input.text);
     const targetKey = entryTargetKey(input);
     const existing = next.entries.find(
@@ -188,14 +291,27 @@ export function applyDecisionToSnapshot(
         entryTargetKey(entry) === targetKey
     );
     if (existing) {
-      existing.status = "ACTIVE";
+      // Snapshots never keep DEPRECATED rows (EDIT_ENTRY removes them). Only promote PROPOSED → ACTIVE.
+      if (status === "ACTIVE" && existing.status !== "ACTIVE")
+        existing.status = "ACTIVE";
       return existing;
+    }
+    if (status === "ACTIVE" && isExclusiveMatchRole(input.role)) {
+      const conflict = next.entries.find(
+        (entry) =>
+          entry.role === input.role &&
+          (entry.status ?? "ACTIVE") === "ACTIVE" &&
+          entryMatchKey(entry.text) === matchKey &&
+          entryTargetKey(entry) !== targetKey
+      );
+      if (conflict)
+        throw new Error(exclusiveRoleConflictMessage(input.text, input.role));
     }
     const entry: SnapshotEntry = {
       id: newId(),
       text: input.text,
       role: input.role,
-      status: "ACTIVE",
+      status,
       kind: input.kind ?? null,
       conceptId: input.conceptId ?? null,
       attributeValueId: input.attributeValueId ?? null,
@@ -272,20 +388,65 @@ export function applyDecisionToSnapshot(
       break;
 
     case "CREATE_CONCEPT": {
+      // Proposed food for needs-review; FOOD names are ACTIVE so conservative parse resolves immediately.
+      const canonicalName = payload.canonicalName.trim().toLowerCase();
+      const createdPayload = {
+        ...payload,
+        canonicalName,
+        ...(payload.plural
+          ? { plural: payload.plural.trim().toLowerCase() }
+          : {}),
+      };
+      if (
+        next.concepts.some(
+          (concept) =>
+            concept.status !== "DEPRECATED" &&
+            concept.canonicalName.trim().toLowerCase() === canonicalName
+        )
+      )
+        throw new Error(`A food named “${canonicalName}” already exists`);
       const conceptId = newId();
       next.concepts.push({
         id: conceptId,
-        canonicalName: payload.canonicalName,
-        status: "VERIFIED",
+        canonicalName,
+        status: "PROPOSED",
       });
-      for (const entry of createConceptEntries(payload, conceptId))
-        ensureEntry(entry);
-      for (const relationship of payload.relationships)
-        addRelationship(
-          conceptId,
-          relationship.targetConceptId,
-          relationship.relationshipType
-        );
+      for (const entry of createConceptEntries(createdPayload, conceptId))
+        ensureEntry(entry, "ACTIVE");
+      for (const relationship of payload.relationships) {
+        let targetId = relationship.targetConceptId;
+        if (relationship.createTarget) {
+          const relatedName =
+            relationship.createTarget.canonicalName.trim().toLowerCase();
+          const existingRelated = next.concepts.find(
+            (concept) =>
+              concept.status !== "DEPRECATED" &&
+              concept.canonicalName.trim().toLowerCase() === relatedName
+          );
+          if (existingRelated) {
+            targetId = existingRelated.id;
+          } else {
+            targetId = newId();
+            next.concepts.push({
+              id: targetId,
+              canonicalName: relatedName,
+              status: "PROPOSED",
+            });
+            for (const entry of createConceptEntries(
+              {
+                type: "CREATE_CONCEPT",
+                canonicalName: relatedName,
+                phrase: relatedName,
+                relationships: [],
+              },
+              targetId
+            ))
+              ensureEntry(entry, "ACTIVE");
+          }
+        }
+        if (targetId)
+          addRelationship(conceptId, targetId, relationship.relationshipType);
+      }
       for (const attributeValueId of payload.attributeValueIds ?? [])
         next.conceptAttributes.push({ conceptId, attributeValueId });
       break;
@@ -303,16 +464,23 @@ export function applyDecisionToSnapshot(
       }
       break;
 
-    case "CLASSIFY_MODIFIER":
-      ensureEntry(modifierEntryFor(payload));
-      if (payload.role === "ATTRIBUTE" && payload.attributeValueId) {
-        for (const conceptId of payload.applicableConceptIds ?? [])
-          addApplicability(definitionOf(payload.attributeValueId), conceptId);
+    case "CLASSIFY_MODIFIER": {
+      const resolved = resolveClassifyInSnapshot(next, payload, newId);
+      ensureEntry(modifierEntryFor(resolved));
+      if (resolved.role === "ATTRIBUTE" && resolved.attributeValueId) {
+        for (const conceptId of resolved.applicableConceptIds ?? [])
+          addApplicability(definitionOf(resolved.attributeValueId), conceptId);
       }
       break;
+    }
 
     case "IGNORE_TOKEN":
       ensureEntry(modifierEntryFor(payload));
+      break;
+
+    case "RETIRE_ENTRY":
+      // Resolver snapshots omit retired rows; drop the entry instead of marking DEPRECATED.
+      next.entries = next.entries.filter((entry) => entry.id !== payload.entryId);
       break;
 
     case "ADD_ATTRIBUTE_VALUE": {
@@ -365,8 +533,19 @@ export function applyDecisionToSnapshot(
 
     case "EDIT_CONCEPT": {
       const concept = next.concepts.find((row) => row.id === payload.conceptId);
-      if (concept && payload.canonicalName)
-        concept.canonicalName = payload.canonicalName;
+      if (concept && payload.canonicalName) {
+        const nextName = payload.canonicalName.trim().toLowerCase();
+        if (
+          next.concepts.some(
+            (row) =>
+              row.id !== payload.conceptId &&
+              row.status !== "DEPRECATED" &&
+              row.canonicalName.trim().toLowerCase() === nextName
+          )
+        )
+          throw new Error(`A food named “${nextName}” already exists`);
+        concept.canonicalName = nextName;
+      }
       for (const name of payload.addNames ?? []) {
         ensureEntry({
           text: name.text,
@@ -381,7 +560,7 @@ export function applyDecisionToSnapshot(
         );
         if (added) {
           added.kind = name.kind;
-          if (concept?.status === "PROPOSED") added.status = "PROPOSED";
+          added.status = "ACTIVE";
         }
       }
       for (const change of payload.setNameKinds ?? []) {
@@ -422,6 +601,7 @@ export function applyDecisionToSnapshot(
     }
 
     case "MARK_AMBIGUOUS":
+    case "FLAG_GRAMMAR_REVIEW":
     case "REJECT":
     case "REVERT":
       break;
@@ -435,17 +615,26 @@ function mergeIntoSnapshot(
   survivorId: string,
   mergedId: string
 ): void {
+  const survivorFood = next.entries.filter(
+    (entry) => entry.conceptId === survivorId && entry.role === "FOOD"
+  );
   const survivorKeys = new Set(
-    next.entries
-      .filter((entry) => entry.conceptId === survivorId)
-      .map((entry) => entryMatchKey(entry.text))
+    survivorFood.map((entry) => entryMatchKey(entry.text))
+  );
+  const survivorHasPlural = survivorFood.some(
+    (entry) => entry.kind === "PLURAL"
   );
   next.entries = next.entries.flatMap((entry) => {
     if (entry.conceptId !== mergedId) return [entry];
     const matchKey = entryMatchKey(entry.text);
     if (survivorKeys.has(matchKey)) return [];
     survivorKeys.add(matchKey);
-    return [{ ...entry, conceptId: survivorId }];
+    let kind = entry.kind ?? null;
+    if (entry.role === "FOOD") {
+      if (kind === "CANONICAL") kind = "ALIAS";
+      else if (kind === "PLURAL" && survivorHasPlural) kind = "ALIAS";
+    }
+    return [{ ...entry, conceptId: survivorId, kind }];
   });
 
   const repoint = (id: string) => (id === mergedId ? survivorId : id);
@@ -498,7 +687,7 @@ function mergeIntoSnapshot(
  *
  * @example
  * decisionScope({ type: "MAP_TO_CONCEPT", phrase: "scallion", conceptId, kind: "ALIAS" })
- * // { phrases: ["scallion", "scallions"], conceptIds: [conceptId], mentionIds: [] }
+ * // { phrases: ["scallion"], conceptIds: [conceptId], mentionIds: [] }
  * decisionScope({ type: "APPROVE_CONCEPT", conceptId: drumstickId }, snapshot)
  * // { phrases: ["chicken drumstick", "chicken drumsticks", "drumsticks"], conceptIds: [drumstickId], mentionIds: [] }
  */
@@ -528,6 +717,11 @@ export function decisionScope(
       addEntries(
         createConceptEntries(payload, "00000000-0000-0000-0000-000000000000")
       );
+      for (const relationship of payload.relationships) {
+        if (!relationship.createTarget) continue;
+        phrases.add(relationship.createTarget.canonicalName);
+      }
+      if (payload.mentionId) mentionIds.add(payload.mentionId);
       break;
     case "CONCEPT_PLUS_ATTRIBUTE":
       phrases.add(payload.modifierText ?? payload.phrase);
@@ -594,6 +788,16 @@ export function decisionScope(
         phrases.add(edited.text);
         if (edited.conceptId) conceptIds.add(edited.conceptId);
       }
+      break;
+    }
+    case "FLAG_GRAMMAR_REVIEW":
+      phrases.add(payload.phrase);
+      break;
+    case "RETIRE_ENTRY": {
+      const retired = snapshot?.entries.find(
+        (entry) => entry.id === payload.entryId
+      );
+      if (retired) phrases.add(retired.text);
       break;
     }
     case "REJECT":

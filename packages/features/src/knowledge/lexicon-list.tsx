@@ -1,29 +1,36 @@
-"use client";
 
 import {
+  ENTRY_ROLE_LABELS,
   ENTRY_ROLES,
   type EntryDraft,
   EntryEditor,
   type EntryRole,
+  LEXICON_EDITABLE_ROLES,
   type LexiconEditing,
 } from "./entry-editor";
+import { useImpactConfirmation } from "../teach/impact-confirmation";
+import type { DecisionPayload } from "../teach/types";
 
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useMemo, useState } from "react";
 
 import { Badge, Button, cn } from "@peas/components";
-import { Pencil, Plus } from "lucide-react";
+import { Pencil, Plus, Trash2 } from "lucide-react";
+
+import { entryMatchKey } from "@peas/parser/v2";
 
 import { AppLink, useAppNavigation } from "../app-navigation";
-import { PageLinks, SearchForm } from "../shared";
+import { PageLinks, SearchForm, useMutation } from "../shared";
 
 export const LEXICON_ROLE_FILTERS = [
   { role: null, label: "All" },
-  { role: "FOOD", label: "Foods" },
+  { role: "FOOD", label: "Ingredients" },
   { role: "ATTRIBUTE", label: "Attributes" },
   { role: "PREPARATION", label: "Preparations" },
   { role: "DEGREE", label: "Degrees" },
   { role: "MEASUREMENT_MODIFIER", label: "Measure words" },
   { role: "INSTRUCTION", label: "Instructions" },
+  { role: "COMMENT", label: "Comments" },
+  { role: "FOOD_PART", label: "Part words" },
 ] as const;
 
 export type LexiconRoleFilter = Exclude<
@@ -65,7 +72,7 @@ function lexiconHref(
   if (includeRetired) params.set("retired", "1");
   if (newestFirst) params.set("newest", "1");
   const search = params.toString();
-  return search ? `/lexicon?${search}` : "/lexicon";
+  return search ? `/teach/lexicon?${search}` : "/teach/lexicon";
 }
 
 const lower = (value: string) => value.replace(/_/g, " ").toLowerCase();
@@ -96,9 +103,14 @@ function draftOf(entry: LexiconEntryRow): EntryDraft {
 }
 
 function newDraft(role: LexiconRoleFilter | null): EntryDraft {
+  const editable =
+    role &&
+    (LEXICON_EDITABLE_ROLES as readonly string[]).includes(role)
+      ? role
+      : "ATTRIBUTE";
   return {
     text: "",
-    role: role ?? "FOOD",
+    role: editable,
     target: "",
     targetLabel: "",
     kind: "ALIAS",
@@ -106,8 +118,12 @@ function newDraft(role: LexiconRoleFilter | null): EntryDraft {
   };
 }
 
+function canEditLexiconEntry(entry: LexiconEntryRow): boolean {
+  return entry.role !== "FOOD";
+}
+
 /**
- * Every name and modifier Peas knows, with what each one means: foods point at a concept, attributes at a value ("color: green"), preparations at an operation. Searchable and filterable by role. With `editing`, each row has an edit button that turns it into an editable sentence, and new entries can be added; saving checks first whether stored mentions would read differently.
+ * Every name and modifier Peas knows, with what each one means: foods point at an ingredient, attributes at a value ("color: green"), preparations at an operation. Searchable and filterable by role. With `editing`, modifier rows can be edited or deleted and new modifier entries can be added; ingredient names are curated on Ingredients (main name, plural, aliases). Saving checks first whether stored mentions would read differently.
  *
  * @example
  * <LexiconPageContent data={data.lexicon} query="chick" role="FOOD" editing={{ vocabulary, onApplyDecision, onPreview, onSearchConcepts }} />
@@ -133,18 +149,50 @@ export function LexiconPageContent({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [isAdding, setIsAdding] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const impact = useImpactConfirmation(editing?.onPreview);
+  const apply = useMutation(editing?.onApplyDecision);
+  const sharedMatchKeys = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const entry of data.items) {
+      if (entry.status !== "ACTIVE") continue;
+      const key = entryMatchKey(entry.text);
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    return new Set(
+      [...counts.entries()]
+        .filter(([, count]) => count > 1)
+        .map(([key]) => key)
+    );
+  }, [data.items]);
   const finish = (result: string | null) => {
     setEditingId(null);
     setIsAdding(false);
     if (result) setMessage(result);
   };
+
+  async function deleteEntry(entry: LexiconEntryRow) {
+    if (!editing || !canEditLexiconEntry(entry) || entry.status === "DEPRECATED")
+      return;
+    const payload: DecisionPayload = {
+      type: "RETIRE_ENTRY",
+      entryId: entry.id,
+    };
+    if (!(await impact.confirm(payload))) return;
+    const result = await apply.run(payload, null);
+    if (result.success)
+      finish(result.data?.summary ?? `Deleted “${entry.text}”`);
+  }
   return (
     <div className="flex max-w-5xl flex-col gap-6">
+      {impact.dialog}
       <header className="flex flex-col gap-1">
         <h1 className="text-2xl font-semibold text-greyscale-900">Lexicon</h1>
         <p className="text-sm text-greyscale-700">
           {data.total} {data.total === 1 ? "entry" : "entries"}
           {query ? ` matching “${query}”` : ""}
+          {editing
+            ? ". Ingredient names are edited on Ingredients; here you curate modifiers."
+            : ""}
         </p>
       </header>
       <div className="flex flex-wrap items-end gap-4">
@@ -204,7 +252,7 @@ export function LexiconPageContent({
           {newestFirst ? "A to Z" : "Newest first"}
         </AppLink>
         <AppLink
-          href="/lexicon/unknown"
+          href="/teach/lexicon/unknown"
           className="text-sm text-greyscale-600 underline-offset-4 hover:underline"
         >
           Unknown expressions
@@ -267,7 +315,9 @@ export function LexiconPageContent({
           </thead>
           <tbody className="divide-y divide-greyscale-100">
             {data.items.map((entry) =>
-              editing && editingId === entry.id ? (
+              editing &&
+              canEditLexiconEntry(entry) &&
+              editingId === entry.id ? (
                 <tr key={entry.id}>
                   <td colSpan={5} className="py-2">
                     <EntryEditor
@@ -281,12 +331,20 @@ export function LexiconPageContent({
               ) : (
                 <tr key={entry.id}>
                   <td className="py-2 pr-4 font-medium text-greyscale-900">
-                    <AppLink
-                      href={`/lexicon/${entry.id}`}
-                      className="underline-offset-2 hover:underline"
-                    >
-                      {entry.text}
-                    </AppLink>
+                    <div className="flex flex-wrap items-baseline gap-2">
+                      <AppLink
+                        href={`/teach/lexicon/${entry.id}`}
+                        className="underline-offset-2 hover:underline"
+                      >
+                        {entry.text}
+                      </AppLink>
+                      {entry.status === "ACTIVE" &&
+                      sharedMatchKeys.has(entryMatchKey(entry.text)) ? (
+                        <span className="text-xs font-normal text-greyscale-600">
+                          same text
+                        </span>
+                      ) : null}
+                    </div>
                   </td>
                   <td className="py-2 pr-4 text-greyscale-700">
                     {lower(entry.role)}
@@ -300,7 +358,7 @@ export function LexiconPageContent({
                   <td className="py-2 pr-4">
                     {entry.conceptId ? (
                       <AppLink
-                        href={`/concepts/${entry.conceptId}`}
+                        href={`/ingredients?id=${encodeURIComponent(entry.conceptId)}`}
                         className="text-primary underline underline-offset-2"
                       >
                         {entry.targetLabel}
@@ -322,20 +380,50 @@ export function LexiconPageContent({
                   </td>
                   {editing ? (
                     <td className="py-2 text-right">
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="ghost"
-                        className="h-7 w-7 p-0"
-                        aria-label={`Edit ${entry.text} (${lower(entry.role)})`}
-                        onClick={() => {
-                          setIsAdding(false);
-                          setMessage(null);
-                          setEditingId(entry.id);
-                        }}
-                      >
-                        <Pencil className="h-4 w-4" aria-hidden="true" />
-                      </Button>
+                      {canEditLexiconEntry(entry) ? (
+                        <div className="inline-flex items-center gap-1">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            className="h-7 w-7 p-0"
+                            aria-label={`Edit ${entry.text} (${
+                              isEntryRole(entry.role)
+                                ? ENTRY_ROLE_LABELS[entry.role]
+                                : lower(entry.role)
+                            })`}
+                            onClick={() => {
+                              setIsAdding(false);
+                              setMessage(null);
+                              setEditingId(entry.id);
+                            }}
+                          >
+                            <Pencil className="h-4 w-4" aria-hidden="true" />
+                          </Button>
+                          {entry.status !== "DEPRECATED" ? (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="ghost"
+                              className="h-7 w-7 p-0 text-greyscale-600"
+                              disabled={apply.isPending || impact.isChecking}
+                              aria-label={`Delete ${entry.text}`}
+                              onClick={() => {
+                                void deleteEntry(entry);
+                              }}
+                            >
+                              <Trash2 className="h-4 w-4" aria-hidden="true" />
+                            </Button>
+                          ) : null}
+                        </div>
+                      ) : entry.conceptId ? (
+                        <AppLink
+                          href={`/ingredients?id=${encodeURIComponent(entry.conceptId)}`}
+                          className="text-xs text-greyscale-600 underline-offset-2 hover:underline"
+                        >
+                          Edit on Ingredients
+                        </AppLink>
+                      ) : null}
                     </td>
                   ) : null}
                 </tr>

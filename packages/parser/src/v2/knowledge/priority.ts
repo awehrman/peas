@@ -41,6 +41,7 @@ export function discoveryPriority({
 const AMBIGUOUS_TYPES: readonly DiscoveryType[] = [
   "AMBIGUOUS_MATCH",
   "ATTRIBUTE_INTERPRETATION",
+  "RESOLUTION_REVIEW",
 ];
 const UNRESOLVED_TYPES: readonly DiscoveryType[] = [
   "UNKNOWN_FOOD_PHRASE",

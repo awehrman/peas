@@ -69,6 +69,7 @@ export {
 export {
   createUnitMatcher,
   getUnitDefinition,
+  preferredUnitDisplay,
   UNIT_TABLE,
   type UnitDefinition,
   type UnitMatch,

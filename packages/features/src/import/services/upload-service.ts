@@ -1,3 +1,4 @@
+import { getUploadEndpoint } from "../../utils/public-env";
 import { ImportError, logError, normalizeError } from "../utils/error-utils";
 import type { FileGroup } from "../validation/file-validation";
 
@@ -37,13 +38,7 @@ async function getRetryDelayMs(response: Response, attempt: number): Promise<num
 
 export class UploadService {
   private static getUploadEndpoint(): string {
-    // Use environment variable if available
-    if (process.env.NEXT_PUBLIC_UPLOAD_ENDPOINT) {
-      return process.env.NEXT_PUBLIC_UPLOAD_ENDPOINT;
-    }
-
-    // Always use the queue service endpoint directly
-    return "http://localhost:4200/upload";
+    return getUploadEndpoint();
   }
 
   /**

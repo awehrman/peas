@@ -3,7 +3,11 @@ import type {
   PhraseItem,
   TextSpan,
 } from "../ast/types.js";
-import { createUnitMatcher } from "../quantity/units.js";
+import {
+  createUnitMatcher,
+  UNIT_TABLE,
+  type UnitDefinition,
+} from "../quantity/units.js";
 
 const MAX_SYMBOLS = 14;
 const TOKEN = /\p{Nd}+(?:[.,]\p{Nd}+)?|\p{No}|[\p{L}'’]+|[^\s\p{L}\p{N}]/gu;
@@ -31,6 +35,7 @@ function lexemeSpans(syntax: IngredientLineSyntax): PhraseItem[] {
   return syntax.segments.flatMap((segment) => [
     ...segment.measurementModifiers,
     ...segment.phrase,
+    ...(segment.yieldFrom?.phrase ?? []),
     ...segment.parentheticals.flatMap((parenthetical) => parenthetical.phrase),
     ...(segment.trailing?.phrase ?? []),
   ]);
@@ -45,9 +50,12 @@ function lexemeSpans(syntax: IngredientLineSyntax): PhraseItem[] {
  * structureSignature(parseLineBest("11-x-17-inch baking sheet"))                // "N - x - N - U W"
  * structureSignature(parseLineBest("1 1/2 cups flour"))                         // "F U W"
  */
-export function structureSignature(syntax: IngredientLineSyntax): string {
+export function structureSignature(
+  syntax: IngredientLineSyntax,
+  unitTable: readonly UnitDefinition[] = UNIT_TABLE
+): string {
   const raw = syntax.raw;
-  const units = createUnitMatcher(raw);
+  const units = createUnitMatcher(raw, unitTable);
   const structuralLexemes = lexemeSpans(syntax).filter(
     (item) =>
       item.kind === "LEXEME" &&

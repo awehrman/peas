@@ -873,8 +873,10 @@ export type DiscoveryStatus =
 export type DiscoveryType =
   | 'AMBIGUOUS_MATCH'
   | 'ATTRIBUTE_INTERPRETATION'
+  | 'GRAMMAR_REVIEW'
   | 'IDENTITY_DECISION'
   | 'RELATIONSHIP_SUGGESTION'
+  | 'RESOLUTION_REVIEW'
   | 'STRUCTURAL_PATTERN'
   | 'UNKNOWN_FOOD_PHRASE'
   | 'UNKNOWN_MODIFIER'
@@ -987,6 +989,15 @@ export type DuplicateSignals = {
   titleSimilarity?: Maybe<Scalars['Float']['output']>;
 };
 
+/** Example: { "success": true, "discoveryId": "0193..." } */
+export type EnsureGrammarReviewPayload = MutationPayload & {
+  __typename?: 'EnsureGrammarReviewPayload';
+  discoveryId?: Maybe<Scalars['ID']['output']>;
+  effect: MutationEffect;
+  message?: Maybe<Scalars['String']['output']>;
+  success: Scalars['Boolean']['output'];
+};
+
 /** A cache identity: GraphQL type name plus immutable id. Example: { "typename": "Recipe", "id": "cm3r..." } */
 export type EntityRef = {
   __typename?: 'EntityRef';
@@ -1071,13 +1082,19 @@ export type ImportStats = {
 /**
  * Everything shown in the ingredient editor.
  *
- * Example: query { ingredient(id: "cm3i...") { name plural aliases { name } parent { name } variants { name } references { reference noteTitle } } }
+ * Example: query { ingredient(id: "cm3i...") { name plural aliases { name } parent { name } variants { name } references { reference recipeTitle } } }
  */
 export type Ingredient = {
   __typename?: 'Ingredient';
   aliases: Array<IngredientAlias>;
+  /** True when soft-delete is allowed: no active line mentions on any note, and no other food uses it as a base. */
+  canDelete: Scalars['Boolean']['output'];
   /** Category names, alphabetical, e.g. ["Produce", "Spices"]. */
   categories: Array<Scalars['String']['output']>;
+  /** Optional whole-recipe formula (FoodConcept.composedRecipeId). */
+  composedRecipe?: Maybe<IngredientComposedRecipe>;
+  /** Notes/recipes whose ingredient blocks define this composed food. */
+  definedIn: Array<IngredientDefinition>;
   /** Automatic tags (VEGAN, VEGETARIAN, GLUTEN_FREE) computed from the food's properties, explicit or inherited; empty when the food has no core type. */
   dietaryTags: Array<IngredientProperty>;
   id: Scalars['ID']['output'];
@@ -1088,8 +1105,9 @@ export type Ingredient = {
   plural?: Maybe<Scalars['String']['output']>;
   /** Properties set here or inherited, in card order. */
   propertyStates: Array<IngredientPropertyState>;
+  /** How many active ingredient lines on notes mention this food (includes notes not yet promoted to recipes). */
   referenceCount: Scalars['Int']['output'];
-  /** The most recent references (capped at 50). */
+  /** The most recent note references (capped at 50). Note titles without a recipe are still open notes. */
   references: Array<IngredientReference>;
   /** Foods this one comes from or belongs to, oldest first. Example: canned tomatoes -> [{ relationshipType: PROCESSED_FROM, ingredient: { name: "tomato" } }] */
   relationships: Array<IngredientRelation>;
@@ -1114,6 +1132,14 @@ export type IngredientBlock = {
   lines: Array<IngredientLine>;
 };
 
+/** Whole recipe linked as the formula for a composed food. */
+export type IngredientComposedRecipe = {
+  __typename?: 'IngredientComposedRecipe';
+  id: Scalars['ID']['output'];
+  noteId: Scalars['ID']['output'];
+  title: Scalars['String']['output'];
+};
+
 /** Example: { "all": 10, "unreviewed": 7 } */
 export type IngredientCounts = {
   __typename?: 'IngredientCounts';
@@ -1125,6 +1151,17 @@ export type IngredientCounts = {
 export type IngredientCreateInput = {
   name: Scalars['String']['input'];
   plural?: InputMaybe<Scalars['String']['input']>;
+};
+
+/** A note/recipe that defines this composed food via a NoteComponent. */
+export type IngredientDefinition = {
+  __typename?: 'IngredientDefinition';
+  blockIndex: Scalars['Int']['output'];
+  id: Scalars['ID']['output'];
+  noteId: Scalars['ID']['output'];
+  noteTitle?: Maybe<Scalars['String']['output']>;
+  recipeId?: Maybe<Scalars['ID']['output']>;
+  recipeTitle?: Maybe<Scalars['String']['output']>;
 };
 
 /**
@@ -1211,12 +1248,14 @@ export type IngredientPropertyState = {
   property: IngredientProperty;
 };
 
-/** A line that mentions the ingredient. Example: { "id": "cm3f...", "reference": "3 garlic cloves, minced", "noteId": "cm3n...", "noteTitle": "Weeknight Chili" } */
+/** A note line that mentions the ingredient. recipeId is set once the note is promoted. Example: { "id": "cm3f...", "reference": "3 garlic cloves, minced", "noteId": "cm3n...", "noteTitle": "Weeknight Chili", "recipeId": null, "recipeTitle": null } */
 export type IngredientReference = {
   __typename?: 'IngredientReference';
   id: Scalars['ID']['output'];
-  noteId?: Maybe<Scalars['ID']['output']>;
+  noteId: Scalars['ID']['output'];
   noteTitle?: Maybe<Scalars['String']['output']>;
+  recipeId?: Maybe<Scalars['ID']['output']>;
+  recipeTitle?: Maybe<Scalars['String']['output']>;
   reference: Scalars['String']['output'];
 };
 
@@ -1272,7 +1311,7 @@ export type IngredientSummary = {
   parentIngredientId?: Maybe<Scalars['ID']['output']>;
   plural?: Maybe<Scalars['String']['output']>;
   properties: Array<IngredientProperty>;
-  /** How many active ingredient lines mention this food. */
+  /** How many active ingredient lines on recipes mention this food. */
   referenceCount: Scalars['Int']['output'];
 };
 
@@ -1499,6 +1538,44 @@ export type MarkNoisePayload = MutationPayload & {
   success: Scalars['Boolean']['output'];
 };
 
+/** Marks an ingredient block as the definition of a composed food. Example: { "noteId": "cm3n...", "blockIndex": 1, "name": "Cumberland sauce", "linkRecipe": true } */
+export type MarkNoteComponentInput = {
+  blockIndex: Scalars['Int']['input'];
+  /** Existing food to link; omit when creating or finding by name. */
+  conceptId?: InputMaybe<Scalars['ID']['input']>;
+  /** When true and the note has a recipe, set the food's composedRecipeId to that recipe. */
+  linkRecipe?: InputMaybe<Scalars['Boolean']['input']>;
+  /** Create or find by canonical name when conceptId is omitted; falls back to the block heading. */
+  name?: InputMaybe<Scalars['String']['input']>;
+  noteId: Scalars['ID']['input'];
+};
+
+export type MarkNoteComponentPayload = MutationPayload & {
+  __typename?: 'MarkNoteComponentPayload';
+  component?: Maybe<NoteComponent>;
+  effect: MutationEffect;
+  message?: Maybe<Scalars['String']['output']>;
+  success: Scalars['Boolean']['output'];
+};
+
+/** A measure the grammar matches (cup, tbsp, pat). Seeded from code; curators edit display and add units on /teach/units. */
+export type MeasureUnit = {
+  __typename?: 'MeasureUnit';
+  abbreviations: Array<Scalars['String']['output']>;
+  aliases: Array<Scalars['String']['output']>;
+  builtin: Scalars['Boolean']['output'];
+  caseSensitiveAliases: Array<Scalars['String']['output']>;
+  dimension: UnitDimension;
+  /** Preferred spelling when rendering; null derives from id. */
+  display?: Maybe<Scalars['String']['output']>;
+  id: Scalars['ID']['output'];
+  status: MeasureUnitStatus;
+};
+
+export type MeasureUnitStatus =
+  | 'ACTIVE'
+  | 'DEPRECATED';
+
 /**
  * A stored v2 mention of one part of an ingredient-line segment (written on import, by the backfill, and by reinterpretation). "salt and pepper" is one segment with two parts.
  *
@@ -1510,6 +1587,8 @@ export type Mention = {
   concept?: Maybe<ConceptRef>;
   id: Scalars['ID']['output'];
   lexiconRevision: Scalars['Int']['output'];
+  /** Open Teach-queue discovery for this mention, when one exists (note page deep link). */
+  openDiscoveryId?: Maybe<Scalars['ID']['output']>;
   partIndex: Scalars['Int']['output'];
   /** Readable quantity, e.g. "1 lb" or "2-3 cups". */
   quantity?: Maybe<Scalars['String']['output']>;
@@ -1555,7 +1634,7 @@ export type Mutation = {
   createBookManually: BasicPayload;
   /** Admin only. */
   createCategory: CreateCategoryPayload;
-  /** Adds an approved food through a CREATE_CONCEPT decision. */
+  /** Adds an unreviewed (proposed) food through a CREATE_CONCEPT decision. */
   createIngredient: CreateIngredientPayload;
   /** Admin only. Applies one decision to every open proposal of a pattern. */
   decideStructurePattern: StructurePatternPayload;
@@ -1563,16 +1642,24 @@ export type Mutation = {
   decideStructureProposal: StructureDecisionPayload;
   /** Admin only. Sets an open discovery aside without deciding it. */
   deferDiscovery: BasicPayload;
+  /** Removes an unused ingredient (no ingredient-line mentions and not used as a base by other ingredients) by deprecating it and its names. */
+  deleteIngredient: BasicPayload;
+  /** Curator. Opens (or reuses) a GRAMMAR_REVIEW discovery for a parse-error line so the note can deep-link to Teach. */
+  ensureGrammarReviewForLine: EnsureGrammarReviewPayload;
   excludeCategory: BasicPayload;
   leaveBookUnresolved: BasicPayload;
   /** Admin only. A structural pattern's lines are not ingredient lines (headers, OCR artifacts): deactivates them, drops their mentions from every count, and resolves the discovery. */
   markDiscoveryAsNoise: MarkNoisePayload;
+  /** Curator. Marks an ingredient block as the definition of a composed food (creates the food when needed). */
+  markNoteComponent: MarkNoteComponentPayload;
   /** Admin only. Promotes every COMPLETED note that has no recipe yet. */
   promoteCompletedNotes: PromoteCompletedNotesPayload;
   /** Creates a recipe from a note (or returns the existing one). Example: promoteNoteToRecipe(noteId: "cm3n...") */
   promoteNoteToRecipe: PromoteNotePayload;
   /** Queues a reachability check now. */
   recheckUrl: BasicPayload;
+  /** Admin only. Moves a note line between ingredient and instruction (or to heading/note/other) without an open structure proposal; undoable via the Structure tab. */
+  refileNoteLine: StructureDecisionPayload;
   /** Admin only. Mines adjacency counts into open discoveries and suggests relationships by name. */
   refreshDiscoveries: RefreshDiscoveriesPayload;
   /** Removes a category; recorded as an exclusion when an ingredient rule would add it back. */
@@ -1581,12 +1668,16 @@ export type Mutation = {
   removeConceptClassification: BasicPayload;
   /** Admin only. */
   removeConceptSubstitution: BasicPayload;
+  /** Curator. Reparses every active ingredient line on the note with the running parser version. */
+  reparseNote: NoteEditPayload;
   /** Applies a duplicate decision (reversible). Repeating the same decision does nothing; a different one needs undoDuplicateResolution first. */
   resolveDuplicate: ResolveDuplicatePayload;
   /** Keeps the existing note (merging sources) for every pending EXACT pair. */
   resolveExactDuplicates: ResolveExactDuplicatesPayload;
   /** Undoes an exclusion: inferred again if the rule still matches, otherwise removed. */
   restoreCategory: BasicPayload;
+  /** Admin only. Marks a measure unit deprecated and reparses lines that used its aliases. */
+  retireUnit: UpsertUnitPayload;
   retryBookLookup: BasicPayload;
   /** Admin only. Re-reads unresolved and needs-review mentions in exploratory mode now, instead of waiting for the weekly sweep; only discoveries are written. */
   runExploratorySweep: StartJobPayload;
@@ -1609,9 +1700,17 @@ export type Mutation = {
   undoDuplicateResolution: BasicPayload;
   /** Admin only. Reverses a structure decision exactly and reopens the proposal. */
   undoStructureDecision: StructureDecisionPayload;
+  /** Curator. Removes a composed-block mark without deleting the food. */
+  unmarkNoteComponent: UnmarkNoteComponentPayload;
   /** Admin only. Changing the food or traversal recomputes the category in the background. */
   updateCategoryRule: BasicPayload;
+  /** Admin only. Updates an instruction line's text (spellcheck / typo fixes). Does not rewrite note HTML. */
+  updateInstructionLineText: BasicPayload;
+  /** Curator. Replaces Note.html with the given content, files lines into ingredients and instructions with the same rules as import, and reparses. */
+  updateNoteContent: NoteEditPayload;
   updateRecipe: BasicPayload;
+  /** Admin only. Creates or updates a measure unit, bumps the lexicon revision, and reparses lines that use new or changed aliases. */
+  upsertUnit: UpsertUnitPayload;
 };
 
 
@@ -1666,6 +1765,16 @@ export type MutationDeferDiscoveryArgs = {
 };
 
 
+export type MutationDeleteIngredientArgs = {
+  id: Scalars['ID']['input'];
+};
+
+
+export type MutationEnsureGrammarReviewForLineArgs = {
+  lineId: Scalars['ID']['input'];
+};
+
+
 export type MutationExcludeCategoryArgs = {
   categoryId: Scalars['ID']['input'];
   noteId: Scalars['ID']['input'];
@@ -1682,6 +1791,11 @@ export type MutationMarkDiscoveryAsNoiseArgs = {
 };
 
 
+export type MutationMarkNoteComponentArgs = {
+  input: MarkNoteComponentInput;
+};
+
+
 export type MutationPromoteNoteToRecipeArgs = {
   noteId: Scalars['ID']['input'];
 };
@@ -1689,6 +1803,13 @@ export type MutationPromoteNoteToRecipeArgs = {
 
 export type MutationRecheckUrlArgs = {
   urlId: Scalars['ID']['input'];
+};
+
+
+export type MutationRefileNoteLineArgs = {
+  label: LineKind;
+  lineId: Scalars['ID']['input'];
+  source: LineKind;
 };
 
 
@@ -1710,6 +1831,11 @@ export type MutationRemoveConceptSubstitutionArgs = {
 };
 
 
+export type MutationReparseNoteArgs = {
+  noteId: Scalars['ID']['input'];
+};
+
+
 export type MutationResolveDuplicateArgs = {
   id: Scalars['ID']['input'];
   input: DuplicateResolutionInput;
@@ -1719,6 +1845,11 @@ export type MutationResolveDuplicateArgs = {
 export type MutationRestoreCategoryArgs = {
   categoryId: Scalars['ID']['input'];
   noteId: Scalars['ID']['input'];
+};
+
+
+export type MutationRetireUnitArgs = {
+  id: Scalars['ID']['input'];
 };
 
 
@@ -1770,14 +1901,36 @@ export type MutationUndoStructureDecisionArgs = {
 };
 
 
+export type MutationUnmarkNoteComponentArgs = {
+  id: Scalars['ID']['input'];
+};
+
+
 export type MutationUpdateCategoryRuleArgs = {
   id: Scalars['ID']['input'];
   input: CategoryInput;
 };
 
 
+export type MutationUpdateInstructionLineTextArgs = {
+  lineId: Scalars['ID']['input'];
+  text: Scalars['String']['input'];
+};
+
+
+export type MutationUpdateNoteContentArgs = {
+  content: Scalars['String']['input'];
+  noteId: Scalars['ID']['input'];
+};
+
+
 export type MutationUpdateRecipeArgs = {
   input: RecipeUpdateInput;
+};
+
+
+export type MutationUpsertUnitArgs = {
+  input: UpsertUnitInput;
 };
 
 /**
@@ -1832,11 +1985,17 @@ export type Note = {
   archivedReason?: Maybe<Scalars['String']['output']>;
   /** Every membership, excluded ones included so they can be restored. */
   categories: Array<CategoryMembership>;
+  /** Ingredient blocks marked as definitions of composed foods (e.g. Cumberland sauce). */
+  components: Array<NoteComponent>;
   createdAt: Scalars['String']['output'];
+  /** Running parser version used when reparsing this note. */
+  currentParserVersion: Scalars['String']['output'];
   duplicateConfidence?: Maybe<Scalars['Float']['output']>;
   /** Why the import failed, when status is FAILED. */
   errorMessage?: Maybe<Scalars['String']['output']>;
   evernote?: Maybe<EvernoteMetadata>;
+  /** Stored note content: extracted lines joined by newlines (not original Evernote markup). Edited as one block and refiled on save. */
+  html: Scalars['String']['output'];
   id: Scalars['ID']['output'];
   images: Array<NoteImage>;
   ingredientBlocks: Array<IngredientBlock>;
@@ -1853,6 +2012,31 @@ export type Note = {
   title?: Maybe<Scalars['String']['output']>;
 };
 
+/**
+ * An ingredient block on a note that defines a composed food.
+ *
+ * Example: { "id": "cm3c...", "blockIndex": 1, "conceptId": "0193...", "conceptName": "cumberland sauce", "headingText": "For the Cumberland sauce:" }
+ */
+export type NoteComponent = {
+  __typename?: 'NoteComponent';
+  blockIndex: Scalars['Int']['output'];
+  conceptId: Scalars['ID']['output'];
+  conceptName: Scalars['String']['output'];
+  headingLineId?: Maybe<Scalars['ID']['output']>;
+  headingText?: Maybe<Scalars['String']['output']>;
+  id: Scalars['ID']['output'];
+};
+
+/** Example: { "success": true, "parserVersion": "2.3.0", "lineCount": 12 } */
+export type NoteEditPayload = MutationPayload & {
+  __typename?: 'NoteEditPayload';
+  effect: MutationEffect;
+  lineCount?: Maybe<Scalars['Int']['output']>;
+  message?: Maybe<Scalars['String']['output']>;
+  parserVersion?: Maybe<Scalars['String']['output']>;
+  success: Scalars['Boolean']['output'];
+};
+
 /** Example: { "id": "cm3g...", "url": "https://r2.example.com/processed/chili.jpg", "thumbnailUrl": "https://r2.example.com/processed/chili-thumb.jpg", "processingStatus": "COMPLETED" } */
 export type NoteImage = {
   __typename?: 'NoteImage';
@@ -1861,6 +2045,16 @@ export type NoteImage = {
   thumbnailUrl?: Maybe<Scalars['String']['output']>;
   url: Scalars['String']['output'];
 };
+
+/** Sortable columns on the notes list. */
+export type NoteSortField =
+  | 'IMPORTED'
+  | 'INGREDIENTS'
+  | 'INSTRUCTIONS'
+  | 'NOTEBOOK'
+  | 'STATUS'
+  | 'TITLE'
+  | 'UNKNOWNS';
 
 /** One note's link to a source: whether it is the note's primary source, and the source string as it appeared on that note. */
 export type NoteSource = {
@@ -1899,7 +2093,7 @@ export type NoteStatusCounts = {
 /**
  * One row of the notes list.
  *
- * Example: { "id": "cm3n...", "title": "Weeknight Chili", "status": "COMPLETED", "parsingErrorCount": 0, "ingredientLineCount": 14, "instructionLineCount": 6, "recipeId": null, "createdAt": "2026-11-12T15:23:02.335Z" }
+ * Example: { "id": "cm3n...", "title": "Weeknight Chili", "parsedUnknownCount": 3, "ingredientLineCount": 14, "instructionLineCount": 6, "recipeId": null, "createdAt": "2026-11-12T15:23:02.335Z" }
  */
 export type NoteSummary = {
   __typename?: 'NoteSummary';
@@ -1912,7 +2106,8 @@ export type NoteSummary = {
   instructionLineCount: Scalars['Int']['output'];
   /** Evernote notebook name, e.g. "Soups". */
   notebook?: Maybe<Scalars['String']['output']>;
-  parsingErrorCount: Scalars['Int']['output'];
+  /** Active ingredient lines with leftover unknown text (fully unresolved mentions, or resolved ones that still have unexplained spans like cheese in cream cheese). The notes list shows this as a percent of ingredient + instruction rows. */
+  parsedUnknownCount: Scalars['Int']['output'];
   /** Set once the note has been promoted to a recipe. */
   recipeId?: Maybe<Scalars['ID']['output']>;
   status: NoteStatus;
@@ -2122,9 +2317,11 @@ export type Query = {
   lexicon: LexiconPage;
   /** Admin only. One lexicon entry with where it is used. Example: lexiconEntry(id: "0193...") { text occurrences { total } } */
   lexiconEntry?: Maybe<LexiconEntryDetail>;
+  /** Admin only. Measure units the grammar matches; includeDeprecated shows retired ones. */
+  measureUnits: Array<MeasureUnit>;
   mention?: Maybe<Mention>;
   note?: Maybe<Note>;
-  /** Filters are optional; blank strings are ignored. Example: notes(status: FAILED, page: 1) */
+  /** Filters are optional; blank strings are ignored. Notes already promoted to a recipe are omitted. Example: notes(status: FAILED, page: 1, sort: UNKNOWNS, direction: DESC) */
   notes: NotesPage;
   /** Admin only. Example: playground(line: "2 green apples", mode: EXPLORATORY) */
   playground: PlaygroundResult;
@@ -2280,6 +2477,11 @@ export type QueryLexiconEntryArgs = {
 };
 
 
+export type QueryMeasureUnitsArgs = {
+  includeDeprecated?: InputMaybe<Scalars['Boolean']['input']>;
+};
+
+
 export type QueryMentionArgs = {
   id: Scalars['ID']['input'];
 };
@@ -2291,8 +2493,10 @@ export type QueryNoteArgs = {
 
 
 export type QueryNotesArgs = {
+  direction?: InputMaybe<SortDirection>;
   page?: InputMaybe<Scalars['Int']['input']>;
   query?: InputMaybe<Scalars['String']['input']>;
+  sort?: InputMaybe<NoteSortField>;
   status?: InputMaybe<NoteStatus>;
 };
 
@@ -2519,6 +2723,10 @@ export type SetLineReviewStatusPayload = MutationPayload & {
   success: Scalars['Boolean']['output'];
 };
 
+export type SortDirection =
+  | 'ASC'
+  | 'DESC';
+
 /** Where recipes came from: a URL, a book, or other text. Shared by every note that cites it. */
 export type Source = {
   __typename?: 'Source';
@@ -2692,6 +2900,8 @@ export type StructureSplitPart = {
  */
 export type SyntaxToken = {
   __typename?: 'SyntaxToken';
+  /** Lexicon entry ids for LEXEME tokens (empty otherwise). */
+  entryIds: Array<Scalars['ID']['output']>;
   /** LEXEME (known), UNKNOWN, or PUNCT. */
   kind: Scalars['String']['output'];
   roles: Array<Scalars['String']['output']>;
@@ -2716,6 +2926,13 @@ export type TopConcept = {
   lineCount: Scalars['Int']['output'];
   name: Scalars['String']['output'];
 };
+
+export type UnitDimension =
+  | 'COUNT'
+  | 'LENGTH'
+  | 'MASS'
+  | 'PACKAGE'
+  | 'VOLUME';
 
 /** An open review card for an expression Peas doesn't understand yet. Example: { "phrase": "calamansi juice", "type": "UNKNOWN_FOOD_PHRASE", "mentions": 4, "notes": 3 } */
 export type UnknownExpression = {
@@ -2746,6 +2963,34 @@ export type UnknownPhrase = {
   discoveryId: Scalars['ID']['output'];
   mentionCount: Scalars['Int']['output'];
   phrase: Scalars['String']['output'];
+};
+
+export type UnmarkNoteComponentPayload = MutationPayload & {
+  __typename?: 'UnmarkNoteComponentPayload';
+  effect: MutationEffect;
+  message?: Maybe<Scalars['String']['output']>;
+  noteId?: Maybe<Scalars['ID']['output']>;
+  success: Scalars['Boolean']['output'];
+};
+
+export type UpsertUnitInput = {
+  abbreviations?: InputMaybe<Array<Scalars['String']['input']>>;
+  aliases: Array<Scalars['String']['input']>;
+  caseSensitiveAliases?: InputMaybe<Array<Scalars['String']['input']>>;
+  dimension: UnitDimension;
+  display?: InputMaybe<Scalars['String']['input']>;
+  id: Scalars['ID']['input'];
+};
+
+/** Example: { "success": true, "unit": { "id": "pat" }, "linesReprocessed": 3, "needsBackgroundReinterpret": false } */
+export type UpsertUnitPayload = MutationPayload & {
+  __typename?: 'UpsertUnitPayload';
+  effect: MutationEffect;
+  linesReprocessed?: Maybe<Scalars['Int']['output']>;
+  message?: Maybe<Scalars['String']['output']>;
+  needsBackgroundReinterpret: Scalars['Boolean']['output'];
+  success: Scalars['Boolean']['output'];
+  unit?: Maybe<MeasureUnit>;
 };
 
 /** The last reachability check. REACHABLE means a 2xx after permitted redirects; it does not prove the page still holds the recipe. BLOCKED means the checker refused the target (private network, unsupported port). */
@@ -2910,7 +3155,10 @@ export type ResolversInterfaceTypes<_RefType extends Record<string, unknown>> = 
     | ( CleanupAllDataPayload )
     | ( CreateCategoryPayload )
     | ( CreateIngredientPayload )
+    | ( EnsureGrammarReviewPayload )
     | ( MarkNoisePayload )
+    | ( MarkNoteComponentPayload )
+    | ( NoteEditPayload )
     | ( PromoteCompletedNotesPayload )
     | ( PromoteNotePayload )
     | ( RefreshDiscoveriesPayload )
@@ -2921,6 +3169,8 @@ export type ResolversInterfaceTypes<_RefType extends Record<string, unknown>> = 
     | ( StartJobPayload )
     | ( StructureDecisionPayload )
     | ( StructurePatternPayload )
+    | ( UnmarkNoteComponentPayload )
+    | ( UpsertUnitPayload )
   ;
 }>;
 
@@ -3013,6 +3263,7 @@ export type ResolversTypes = ResolversObject<{
   DuplicateResolutionInput: DuplicateResolutionInput;
   DuplicateResolutionPreview: ResolverTypeWrapper<DuplicateResolutionPreview>;
   DuplicateSignals: ResolverTypeWrapper<DuplicateSignals>;
+  EnsureGrammarReviewPayload: ResolverTypeWrapper<EnsureGrammarReviewPayload>;
   EntityRef: ResolverTypeWrapper<EntityRef>;
   EvernoteMetadata: ResolverTypeWrapper<EvernoteMetadata>;
   FailedUrlCheck: ResolverTypeWrapper<FailedUrlCheck>;
@@ -3027,8 +3278,10 @@ export type ResolversTypes = ResolversObject<{
   Ingredient: ResolverTypeWrapper<Ingredient>;
   IngredientAlias: ResolverTypeWrapper<IngredientAlias>;
   IngredientBlock: ResolverTypeWrapper<Omit<IngredientBlock, 'lines'> & { lines: Array<ResolversTypes['IngredientLine']> }>;
+  IngredientComposedRecipe: ResolverTypeWrapper<IngredientComposedRecipe>;
   IngredientCounts: ResolverTypeWrapper<IngredientCounts>;
   IngredientCreateInput: IngredientCreateInput;
+  IngredientDefinition: ResolverTypeWrapper<IngredientDefinition>;
   IngredientLine: ResolverTypeWrapper<IngredientLineParent>;
   IngredientLineStats: ResolverTypeWrapper<IngredientLineStats>;
   IngredientOption: ResolverTypeWrapper<IngredientOption>;
@@ -3059,6 +3312,10 @@ export type ResolversTypes = ResolversObject<{
   LiveParseMetrics: ResolverTypeWrapper<LiveParseMetrics>;
   ManualBookInput: ManualBookInput;
   MarkNoisePayload: ResolverTypeWrapper<MarkNoisePayload>;
+  MarkNoteComponentInput: MarkNoteComponentInput;
+  MarkNoteComponentPayload: ResolverTypeWrapper<MarkNoteComponentPayload>;
+  MeasureUnit: ResolverTypeWrapper<MeasureUnit>;
+  MeasureUnitStatus: MeasureUnitStatus;
   Mention: ResolverTypeWrapper<Mention>;
   MentionStatus: MentionStatus;
   ModifierUsage: ResolverTypeWrapper<ModifierUsage>;
@@ -3067,7 +3324,10 @@ export type ResolversTypes = ResolversObject<{
   MutationPayload: ResolverTypeWrapper<ResolversInterfaceTypes<ResolversTypes>['MutationPayload']>;
   NamedTag: ResolverTypeWrapper<NamedTag>;
   Note: ResolverTypeWrapper<Omit<Note, 'ingredientBlocks'> & { ingredientBlocks: Array<ResolversTypes['IngredientBlock']> }>;
+  NoteComponent: ResolverTypeWrapper<NoteComponent>;
+  NoteEditPayload: ResolverTypeWrapper<NoteEditPayload>;
   NoteImage: ResolverTypeWrapper<NoteImage>;
+  NoteSortField: NoteSortField;
   NoteSource: ResolverTypeWrapper<NoteSource>;
   NoteSourceOrigin: NoteSourceOrigin;
   NoteStatus: NoteStatus;
@@ -3104,6 +3364,7 @@ export type ResolversTypes = ResolversObject<{
   ResolveExactDuplicatesPayload: ResolverTypeWrapper<ResolveExactDuplicatesPayload>;
   SaveIngredientPayload: ResolverTypeWrapper<SaveIngredientPayload>;
   SetLineReviewStatusPayload: ResolverTypeWrapper<Omit<SetLineReviewStatusPayload, 'note'> & { note?: Maybe<ResolversTypes['Note']> }>;
+  SortDirection: SortDirection;
   Source: ResolverTypeWrapper<Source>;
   SourceKind: SourceKind;
   SourceUrl: ResolverTypeWrapper<SourceUrl>;
@@ -3125,10 +3386,14 @@ export type ResolversTypes = ResolversObject<{
   SyntaxToken: ResolverTypeWrapper<SyntaxToken>;
   TextSpan: ResolverTypeWrapper<TextSpan>;
   TopConcept: ResolverTypeWrapper<TopConcept>;
+  UnitDimension: UnitDimension;
   UnknownExpression: ResolverTypeWrapper<UnknownExpression>;
   UnknownExpressionType: UnknownExpressionType;
   UnknownExpressionsPage: ResolverTypeWrapper<UnknownExpressionsPage>;
   UnknownPhrase: ResolverTypeWrapper<UnknownPhrase>;
+  UnmarkNoteComponentPayload: ResolverTypeWrapper<UnmarkNoteComponentPayload>;
+  UpsertUnitInput: UpsertUnitInput;
+  UpsertUnitPayload: ResolverTypeWrapper<UpsertUnitPayload>;
   UrlCheckStatus: UrlCheckStatus;
   UsageContributor: ResolverTypeWrapper<UsageContributor>;
   UsageCounts: ResolverTypeWrapper<UsageCounts>;
@@ -3215,6 +3480,7 @@ export type ResolversParentTypes = ResolversObject<{
   DuplicateResolutionInput: DuplicateResolutionInput;
   DuplicateResolutionPreview: DuplicateResolutionPreview;
   DuplicateSignals: DuplicateSignals;
+  EnsureGrammarReviewPayload: EnsureGrammarReviewPayload;
   EntityRef: EntityRef;
   EvernoteMetadata: EvernoteMetadata;
   FailedUrlCheck: FailedUrlCheck;
@@ -3227,8 +3493,10 @@ export type ResolversParentTypes = ResolversObject<{
   Ingredient: Ingredient;
   IngredientAlias: IngredientAlias;
   IngredientBlock: Omit<IngredientBlock, 'lines'> & { lines: Array<ResolversParentTypes['IngredientLine']> };
+  IngredientComposedRecipe: IngredientComposedRecipe;
   IngredientCounts: IngredientCounts;
   IngredientCreateInput: IngredientCreateInput;
+  IngredientDefinition: IngredientDefinition;
   IngredientLine: IngredientLineParent;
   IngredientLineStats: IngredientLineStats;
   IngredientOption: IngredientOption;
@@ -3252,6 +3520,9 @@ export type ResolversParentTypes = ResolversObject<{
   LiveParseMetrics: LiveParseMetrics;
   ManualBookInput: ManualBookInput;
   MarkNoisePayload: MarkNoisePayload;
+  MarkNoteComponentInput: MarkNoteComponentInput;
+  MarkNoteComponentPayload: MarkNoteComponentPayload;
+  MeasureUnit: MeasureUnit;
   Mention: Mention;
   ModifierUsage: ModifierUsage;
   Mutation: Record<PropertyKey, never>;
@@ -3259,6 +3530,8 @@ export type ResolversParentTypes = ResolversObject<{
   MutationPayload: ResolversInterfaceTypes<ResolversParentTypes>['MutationPayload'];
   NamedTag: NamedTag;
   Note: Omit<Note, 'ingredientBlocks'> & { ingredientBlocks: Array<ResolversParentTypes['IngredientBlock']> };
+  NoteComponent: NoteComponent;
+  NoteEditPayload: NoteEditPayload;
   NoteImage: NoteImage;
   NoteSource: NoteSource;
   NoteStatusCounts: NoteStatusCounts;
@@ -3312,6 +3585,9 @@ export type ResolversParentTypes = ResolversObject<{
   UnknownExpression: UnknownExpression;
   UnknownExpressionsPage: UnknownExpressionsPage;
   UnknownPhrase: UnknownPhrase;
+  UnmarkNoteComponentPayload: UnmarkNoteComponentPayload;
+  UpsertUnitInput: UpsertUnitInput;
+  UpsertUnitPayload: UpsertUnitPayload;
   UsageContributor: UsageContributor;
   UsageCounts: UsageCounts;
   UsageStatusCounts: UsageStatusCounts;
@@ -3915,6 +4191,14 @@ export type DuplicateSignalsResolvers<ContextType = ApiContext, ParentType exten
   titleSimilarity?: Resolver<Maybe<ResolversTypes['Float']>, ParentType, ContextType>;
 }>;
 
+export type EnsureGrammarReviewPayloadResolvers<ContextType = ApiContext, ParentType extends ResolversParentTypes['EnsureGrammarReviewPayload'] = ResolversParentTypes['EnsureGrammarReviewPayload']> = ResolversObject<{
+  discoveryId?: Resolver<Maybe<ResolversTypes['ID']>, ParentType, ContextType>;
+  effect?: Resolver<ResolversTypes['MutationEffect'], ParentType, ContextType>;
+  message?: Resolver<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
+  success?: Resolver<ResolversTypes['Boolean'], ParentType, ContextType>;
+  __isTypeOf?: IsTypeOfResolverFn<ParentType, ContextType>;
+}>;
+
 export type EntityRefResolvers<ContextType = ApiContext, ParentType extends ResolversParentTypes['EntityRef'] = ResolversParentTypes['EntityRef']> = ResolversObject<{
   id?: Resolver<ResolversTypes['ID'], ParentType, ContextType>;
   typename?: Resolver<ResolversTypes['String'], ParentType, ContextType>;
@@ -3974,7 +4258,10 @@ export type ImportStatsResolvers<ContextType = ApiContext, ParentType extends Re
 
 export type IngredientResolvers<ContextType = ApiContext, ParentType extends ResolversParentTypes['Ingredient'] = ResolversParentTypes['Ingredient']> = ResolversObject<{
   aliases?: Resolver<Array<ResolversTypes['IngredientAlias']>, ParentType, ContextType>;
+  canDelete?: Resolver<ResolversTypes['Boolean'], ParentType, ContextType>;
   categories?: Resolver<Array<ResolversTypes['String']>, ParentType, ContextType>;
+  composedRecipe?: Resolver<Maybe<ResolversTypes['IngredientComposedRecipe']>, ParentType, ContextType>;
+  definedIn?: Resolver<Array<ResolversTypes['IngredientDefinition']>, ParentType, ContextType>;
   dietaryTags?: Resolver<Array<ResolversTypes['IngredientProperty']>, ParentType, ContextType>;
   id?: Resolver<ResolversTypes['ID'], ParentType, ContextType>;
   isComposedIngredient?: Resolver<ResolversTypes['Boolean'], ParentType, ContextType>;
@@ -4001,9 +4288,24 @@ export type IngredientBlockResolvers<ContextType = ApiContext, ParentType extend
   lines?: Resolver<Array<ResolversTypes['IngredientLine']>, ParentType, ContextType>;
 }>;
 
+export type IngredientComposedRecipeResolvers<ContextType = ApiContext, ParentType extends ResolversParentTypes['IngredientComposedRecipe'] = ResolversParentTypes['IngredientComposedRecipe']> = ResolversObject<{
+  id?: Resolver<ResolversTypes['ID'], ParentType, ContextType>;
+  noteId?: Resolver<ResolversTypes['ID'], ParentType, ContextType>;
+  title?: Resolver<ResolversTypes['String'], ParentType, ContextType>;
+}>;
+
 export type IngredientCountsResolvers<ContextType = ApiContext, ParentType extends ResolversParentTypes['IngredientCounts'] = ResolversParentTypes['IngredientCounts']> = ResolversObject<{
   all?: Resolver<ResolversTypes['Int'], ParentType, ContextType>;
   unreviewed?: Resolver<ResolversTypes['Int'], ParentType, ContextType>;
+}>;
+
+export type IngredientDefinitionResolvers<ContextType = ApiContext, ParentType extends ResolversParentTypes['IngredientDefinition'] = ResolversParentTypes['IngredientDefinition']> = ResolversObject<{
+  blockIndex?: Resolver<ResolversTypes['Int'], ParentType, ContextType>;
+  id?: Resolver<ResolversTypes['ID'], ParentType, ContextType>;
+  noteId?: Resolver<ResolversTypes['ID'], ParentType, ContextType>;
+  noteTitle?: Resolver<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
+  recipeId?: Resolver<Maybe<ResolversTypes['ID']>, ParentType, ContextType>;
+  recipeTitle?: Resolver<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
 }>;
 
 export type IngredientLineResolvers<ContextType = ApiContext, ParentType extends ResolversParentTypes['IngredientLine'] = ResolversParentTypes['IngredientLine']> = ResolversObject<{
@@ -4042,8 +4344,10 @@ export type IngredientPropertyStateResolvers<ContextType = ApiContext, ParentTyp
 
 export type IngredientReferenceResolvers<ContextType = ApiContext, ParentType extends ResolversParentTypes['IngredientReference'] = ResolversParentTypes['IngredientReference']> = ResolversObject<{
   id?: Resolver<ResolversTypes['ID'], ParentType, ContextType>;
-  noteId?: Resolver<Maybe<ResolversTypes['ID']>, ParentType, ContextType>;
+  noteId?: Resolver<ResolversTypes['ID'], ParentType, ContextType>;
   noteTitle?: Resolver<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
+  recipeId?: Resolver<Maybe<ResolversTypes['ID']>, ParentType, ContextType>;
+  recipeTitle?: Resolver<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
   reference?: Resolver<ResolversTypes['String'], ParentType, ContextType>;
 }>;
 
@@ -4171,11 +4475,31 @@ export type MarkNoisePayloadResolvers<ContextType = ApiContext, ParentType exten
   __isTypeOf?: IsTypeOfResolverFn<ParentType, ContextType>;
 }>;
 
+export type MarkNoteComponentPayloadResolvers<ContextType = ApiContext, ParentType extends ResolversParentTypes['MarkNoteComponentPayload'] = ResolversParentTypes['MarkNoteComponentPayload']> = ResolversObject<{
+  component?: Resolver<Maybe<ResolversTypes['NoteComponent']>, ParentType, ContextType>;
+  effect?: Resolver<ResolversTypes['MutationEffect'], ParentType, ContextType>;
+  message?: Resolver<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
+  success?: Resolver<ResolversTypes['Boolean'], ParentType, ContextType>;
+  __isTypeOf?: IsTypeOfResolverFn<ParentType, ContextType>;
+}>;
+
+export type MeasureUnitResolvers<ContextType = ApiContext, ParentType extends ResolversParentTypes['MeasureUnit'] = ResolversParentTypes['MeasureUnit']> = ResolversObject<{
+  abbreviations?: Resolver<Array<ResolversTypes['String']>, ParentType, ContextType>;
+  aliases?: Resolver<Array<ResolversTypes['String']>, ParentType, ContextType>;
+  builtin?: Resolver<ResolversTypes['Boolean'], ParentType, ContextType>;
+  caseSensitiveAliases?: Resolver<Array<ResolversTypes['String']>, ParentType, ContextType>;
+  dimension?: Resolver<ResolversTypes['UnitDimension'], ParentType, ContextType>;
+  display?: Resolver<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
+  id?: Resolver<ResolversTypes['ID'], ParentType, ContextType>;
+  status?: Resolver<ResolversTypes['MeasureUnitStatus'], ParentType, ContextType>;
+}>;
+
 export type MentionResolvers<ContextType = ApiContext, ParentType extends ResolversParentTypes['Mention'] = ResolversParentTypes['Mention']> = ResolversObject<{
   candidates?: Resolver<Array<ResolversTypes['ResolutionCandidateView']>, ParentType, ContextType>;
   concept?: Resolver<Maybe<ResolversTypes['ConceptRef']>, ParentType, ContextType>;
   id?: Resolver<ResolversTypes['ID'], ParentType, ContextType>;
   lexiconRevision?: Resolver<ResolversTypes['Int'], ParentType, ContextType>;
+  openDiscoveryId?: Resolver<Maybe<ResolversTypes['ID']>, ParentType, ContextType>;
   partIndex?: Resolver<ResolversTypes['Int'], ParentType, ContextType>;
   quantity?: Resolver<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
   rawText?: Resolver<ResolversTypes['String'], ParentType, ContextType>;
@@ -4207,19 +4531,25 @@ export type MutationResolvers<ContextType = ApiContext, ParentType extends Resol
   decideStructurePattern?: Resolver<ResolversTypes['StructurePatternPayload'], ParentType, ContextType, RequireFields<MutationDecideStructurePatternArgs, 'input' | 'patternKey'>>;
   decideStructureProposal?: Resolver<ResolversTypes['StructureDecisionPayload'], ParentType, ContextType, RequireFields<MutationDecideStructureProposalArgs, 'id' | 'input'>>;
   deferDiscovery?: Resolver<ResolversTypes['BasicPayload'], ParentType, ContextType, RequireFields<MutationDeferDiscoveryArgs, 'id'>>;
+  deleteIngredient?: Resolver<ResolversTypes['BasicPayload'], ParentType, ContextType, RequireFields<MutationDeleteIngredientArgs, 'id'>>;
+  ensureGrammarReviewForLine?: Resolver<ResolversTypes['EnsureGrammarReviewPayload'], ParentType, ContextType, RequireFields<MutationEnsureGrammarReviewForLineArgs, 'lineId'>>;
   excludeCategory?: Resolver<ResolversTypes['BasicPayload'], ParentType, ContextType, RequireFields<MutationExcludeCategoryArgs, 'categoryId' | 'noteId'>>;
   leaveBookUnresolved?: Resolver<ResolversTypes['BasicPayload'], ParentType, ContextType, RequireFields<MutationLeaveBookUnresolvedArgs, 'lookupId'>>;
   markDiscoveryAsNoise?: Resolver<ResolversTypes['MarkNoisePayload'], ParentType, ContextType, RequireFields<MutationMarkDiscoveryAsNoiseArgs, 'id'>>;
+  markNoteComponent?: Resolver<ResolversTypes['MarkNoteComponentPayload'], ParentType, ContextType, RequireFields<MutationMarkNoteComponentArgs, 'input'>>;
   promoteCompletedNotes?: Resolver<ResolversTypes['PromoteCompletedNotesPayload'], ParentType, ContextType>;
   promoteNoteToRecipe?: Resolver<ResolversTypes['PromoteNotePayload'], ParentType, ContextType, RequireFields<MutationPromoteNoteToRecipeArgs, 'noteId'>>;
   recheckUrl?: Resolver<ResolversTypes['BasicPayload'], ParentType, ContextType, RequireFields<MutationRecheckUrlArgs, 'urlId'>>;
+  refileNoteLine?: Resolver<ResolversTypes['StructureDecisionPayload'], ParentType, ContextType, RequireFields<MutationRefileNoteLineArgs, 'label' | 'lineId' | 'source'>>;
   refreshDiscoveries?: Resolver<ResolversTypes['RefreshDiscoveriesPayload'], ParentType, ContextType>;
   removeCategory?: Resolver<ResolversTypes['BasicPayload'], ParentType, ContextType, RequireFields<MutationRemoveCategoryArgs, 'categoryId' | 'noteId'>>;
   removeConceptClassification?: Resolver<ResolversTypes['BasicPayload'], ParentType, ContextType, RequireFields<MutationRemoveConceptClassificationArgs, 'conceptId' | 'key'>>;
   removeConceptSubstitution?: Resolver<ResolversTypes['BasicPayload'], ParentType, ContextType, RequireFields<MutationRemoveConceptSubstitutionArgs, 'conceptId' | 'substituteId'>>;
+  reparseNote?: Resolver<ResolversTypes['NoteEditPayload'], ParentType, ContextType, RequireFields<MutationReparseNoteArgs, 'noteId'>>;
   resolveDuplicate?: Resolver<ResolversTypes['ResolveDuplicatePayload'], ParentType, ContextType, RequireFields<MutationResolveDuplicateArgs, 'id' | 'input'>>;
   resolveExactDuplicates?: Resolver<ResolversTypes['ResolveExactDuplicatesPayload'], ParentType, ContextType>;
   restoreCategory?: Resolver<ResolversTypes['BasicPayload'], ParentType, ContextType, RequireFields<MutationRestoreCategoryArgs, 'categoryId' | 'noteId'>>;
+  retireUnit?: Resolver<ResolversTypes['UpsertUnitPayload'], ParentType, ContextType, RequireFields<MutationRetireUnitArgs, 'id'>>;
   retryBookLookup?: Resolver<ResolversTypes['BasicPayload'], ParentType, ContextType, RequireFields<MutationRetryBookLookupArgs, 'lookupId'>>;
   runExploratorySweep?: Resolver<ResolversTypes['StartJobPayload'], ParentType, ContextType>;
   saveIngredient?: Resolver<ResolversTypes['SaveIngredientPayload'], ParentType, ContextType, RequireFields<MutationSaveIngredientArgs, 'input'>>;
@@ -4232,8 +4562,12 @@ export type MutationResolvers<ContextType = ApiContext, ParentType extends Resol
   takeHealthSnapshot?: Resolver<ResolversTypes['BasicPayload'], ParentType, ContextType>;
   undoDuplicateResolution?: Resolver<ResolversTypes['BasicPayload'], ParentType, ContextType, RequireFields<MutationUndoDuplicateResolutionArgs, 'id'>>;
   undoStructureDecision?: Resolver<ResolversTypes['StructureDecisionPayload'], ParentType, ContextType, RequireFields<MutationUndoStructureDecisionArgs, 'id'>>;
+  unmarkNoteComponent?: Resolver<ResolversTypes['UnmarkNoteComponentPayload'], ParentType, ContextType, RequireFields<MutationUnmarkNoteComponentArgs, 'id'>>;
   updateCategoryRule?: Resolver<ResolversTypes['BasicPayload'], ParentType, ContextType, RequireFields<MutationUpdateCategoryRuleArgs, 'id' | 'input'>>;
+  updateInstructionLineText?: Resolver<ResolversTypes['BasicPayload'], ParentType, ContextType, RequireFields<MutationUpdateInstructionLineTextArgs, 'lineId' | 'text'>>;
+  updateNoteContent?: Resolver<ResolversTypes['NoteEditPayload'], ParentType, ContextType, RequireFields<MutationUpdateNoteContentArgs, 'content' | 'noteId'>>;
   updateRecipe?: Resolver<ResolversTypes['BasicPayload'], ParentType, ContextType, RequireFields<MutationUpdateRecipeArgs, 'input'>>;
+  upsertUnit?: Resolver<ResolversTypes['UpsertUnitPayload'], ParentType, ContextType, RequireFields<MutationUpsertUnitArgs, 'input'>>;
 }>;
 
 export type MutationEffectResolvers<ContextType = ApiContext, ParentType extends ResolversParentTypes['MutationEffect'] = ResolversParentTypes['MutationEffect']> = ResolversObject<{
@@ -4245,7 +4579,7 @@ export type MutationEffectResolvers<ContextType = ApiContext, ParentType extends
 }>;
 
 export type MutationPayloadResolvers<ContextType = ApiContext, ParentType extends ResolversParentTypes['MutationPayload'] = ResolversParentTypes['MutationPayload']> = ResolversObject<{
-  __resolveType: TypeResolveFn<'ApplyDecisionPayload' | 'BasicPayload' | 'CleanupAllDataPayload' | 'CreateCategoryPayload' | 'CreateIngredientPayload' | 'MarkNoisePayload' | 'PromoteCompletedNotesPayload' | 'PromoteNotePayload' | 'RefreshDiscoveriesPayload' | 'ResolveDuplicatePayload' | 'ResolveExactDuplicatesPayload' | 'SaveIngredientPayload' | 'SetLineReviewStatusPayload' | 'StartJobPayload' | 'StructureDecisionPayload' | 'StructurePatternPayload', ParentType, ContextType>;
+  __resolveType: TypeResolveFn<'ApplyDecisionPayload' | 'BasicPayload' | 'CleanupAllDataPayload' | 'CreateCategoryPayload' | 'CreateIngredientPayload' | 'EnsureGrammarReviewPayload' | 'MarkNoisePayload' | 'MarkNoteComponentPayload' | 'NoteEditPayload' | 'PromoteCompletedNotesPayload' | 'PromoteNotePayload' | 'RefreshDiscoveriesPayload' | 'ResolveDuplicatePayload' | 'ResolveExactDuplicatesPayload' | 'SaveIngredientPayload' | 'SetLineReviewStatusPayload' | 'StartJobPayload' | 'StructureDecisionPayload' | 'StructurePatternPayload' | 'UnmarkNoteComponentPayload' | 'UpsertUnitPayload', ParentType, ContextType>;
 }>;
 
 export type NamedTagResolvers<ContextType = ApiContext, ParentType extends ResolversParentTypes['NamedTag'] = ResolversParentTypes['NamedTag']> = ResolversObject<{
@@ -4257,10 +4591,13 @@ export type NoteResolvers<ContextType = ApiContext, ParentType extends Resolvers
   archivedAt?: Resolver<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
   archivedReason?: Resolver<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
   categories?: Resolver<Array<ResolversTypes['CategoryMembership']>, ParentType, ContextType>;
+  components?: Resolver<Array<ResolversTypes['NoteComponent']>, ParentType, ContextType>;
   createdAt?: Resolver<ResolversTypes['String'], ParentType, ContextType>;
+  currentParserVersion?: Resolver<ResolversTypes['String'], ParentType, ContextType>;
   duplicateConfidence?: Resolver<Maybe<ResolversTypes['Float']>, ParentType, ContextType>;
   errorMessage?: Resolver<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
   evernote?: Resolver<Maybe<ResolversTypes['EvernoteMetadata']>, ParentType, ContextType>;
+  html?: Resolver<ResolversTypes['String'], ParentType, ContextType>;
   id?: Resolver<ResolversTypes['ID'], ParentType, ContextType>;
   images?: Resolver<Array<ResolversTypes['NoteImage']>, ParentType, ContextType>;
   ingredientBlocks?: Resolver<Array<ResolversTypes['IngredientBlock']>, ParentType, ContextType>;
@@ -4273,6 +4610,24 @@ export type NoteResolvers<ContextType = ApiContext, ParentType extends Resolvers
   supersededById?: Resolver<Maybe<ResolversTypes['ID']>, ParentType, ContextType>;
   tags?: Resolver<Array<ResolversTypes['NamedTag']>, ParentType, ContextType>;
   title?: Resolver<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
+}>;
+
+export type NoteComponentResolvers<ContextType = ApiContext, ParentType extends ResolversParentTypes['NoteComponent'] = ResolversParentTypes['NoteComponent']> = ResolversObject<{
+  blockIndex?: Resolver<ResolversTypes['Int'], ParentType, ContextType>;
+  conceptId?: Resolver<ResolversTypes['ID'], ParentType, ContextType>;
+  conceptName?: Resolver<ResolversTypes['String'], ParentType, ContextType>;
+  headingLineId?: Resolver<Maybe<ResolversTypes['ID']>, ParentType, ContextType>;
+  headingText?: Resolver<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
+  id?: Resolver<ResolversTypes['ID'], ParentType, ContextType>;
+}>;
+
+export type NoteEditPayloadResolvers<ContextType = ApiContext, ParentType extends ResolversParentTypes['NoteEditPayload'] = ResolversParentTypes['NoteEditPayload']> = ResolversObject<{
+  effect?: Resolver<ResolversTypes['MutationEffect'], ParentType, ContextType>;
+  lineCount?: Resolver<Maybe<ResolversTypes['Int']>, ParentType, ContextType>;
+  message?: Resolver<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
+  parserVersion?: Resolver<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
+  success?: Resolver<ResolversTypes['Boolean'], ParentType, ContextType>;
+  __isTypeOf?: IsTypeOfResolverFn<ParentType, ContextType>;
 }>;
 
 export type NoteImageResolvers<ContextType = ApiContext, ParentType extends ResolversParentTypes['NoteImage'] = ResolversParentTypes['NoteImage']> = ResolversObject<{
@@ -4306,7 +4661,7 @@ export type NoteSummaryResolvers<ContextType = ApiContext, ParentType extends Re
   ingredientLineCount?: Resolver<ResolversTypes['Int'], ParentType, ContextType>;
   instructionLineCount?: Resolver<ResolversTypes['Int'], ParentType, ContextType>;
   notebook?: Resolver<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
-  parsingErrorCount?: Resolver<ResolversTypes['Int'], ParentType, ContextType>;
+  parsedUnknownCount?: Resolver<ResolversTypes['Int'], ParentType, ContextType>;
   recipeId?: Resolver<Maybe<ResolversTypes['ID']>, ParentType, ContextType>;
   status?: Resolver<ResolversTypes['NoteStatus'], ParentType, ContextType>;
   thumbnailUrl?: Resolver<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
@@ -4450,6 +4805,7 @@ export type QueryResolvers<ContextType = ApiContext, ParentType extends Resolver
   job?: Resolver<Maybe<ResolversTypes['Job']>, ParentType, ContextType, RequireFields<QueryJobArgs, 'jobId'>>;
   lexicon?: Resolver<ResolversTypes['LexiconPage'], ParentType, ContextType, Partial<QueryLexiconArgs>>;
   lexiconEntry?: Resolver<Maybe<ResolversTypes['LexiconEntryDetail']>, ParentType, ContextType, RequireFields<QueryLexiconEntryArgs, 'id'>>;
+  measureUnits?: Resolver<Array<ResolversTypes['MeasureUnit']>, ParentType, ContextType, Partial<QueryMeasureUnitsArgs>>;
   mention?: Resolver<Maybe<ResolversTypes['Mention']>, ParentType, ContextType, RequireFields<QueryMentionArgs, 'id'>>;
   note?: Resolver<Maybe<ResolversTypes['Note']>, ParentType, ContextType, RequireFields<QueryNoteArgs, 'id'>>;
   notes?: Resolver<ResolversTypes['NotesPage'], ParentType, ContextType, Partial<QueryNotesArgs>>;
@@ -4697,6 +5053,7 @@ export type StructureSplitPartResolvers<ContextType = ApiContext, ParentType ext
 }>;
 
 export type SyntaxTokenResolvers<ContextType = ApiContext, ParentType extends ResolversParentTypes['SyntaxToken'] = ResolversParentTypes['SyntaxToken']> = ResolversObject<{
+  entryIds?: Resolver<Array<ResolversTypes['ID']>, ParentType, ContextType>;
   kind?: Resolver<ResolversTypes['String'], ParentType, ContextType>;
   roles?: Resolver<Array<ResolversTypes['String']>, ParentType, ContextType>;
   span?: Resolver<ResolversTypes['TextSpan'], ParentType, ContextType>;
@@ -4734,6 +5091,24 @@ export type UnknownPhraseResolvers<ContextType = ApiContext, ParentType extends 
   discoveryId?: Resolver<ResolversTypes['ID'], ParentType, ContextType>;
   mentionCount?: Resolver<ResolversTypes['Int'], ParentType, ContextType>;
   phrase?: Resolver<ResolversTypes['String'], ParentType, ContextType>;
+}>;
+
+export type UnmarkNoteComponentPayloadResolvers<ContextType = ApiContext, ParentType extends ResolversParentTypes['UnmarkNoteComponentPayload'] = ResolversParentTypes['UnmarkNoteComponentPayload']> = ResolversObject<{
+  effect?: Resolver<ResolversTypes['MutationEffect'], ParentType, ContextType>;
+  message?: Resolver<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
+  noteId?: Resolver<Maybe<ResolversTypes['ID']>, ParentType, ContextType>;
+  success?: Resolver<ResolversTypes['Boolean'], ParentType, ContextType>;
+  __isTypeOf?: IsTypeOfResolverFn<ParentType, ContextType>;
+}>;
+
+export type UpsertUnitPayloadResolvers<ContextType = ApiContext, ParentType extends ResolversParentTypes['UpsertUnitPayload'] = ResolversParentTypes['UpsertUnitPayload']> = ResolversObject<{
+  effect?: Resolver<ResolversTypes['MutationEffect'], ParentType, ContextType>;
+  linesReprocessed?: Resolver<Maybe<ResolversTypes['Int']>, ParentType, ContextType>;
+  message?: Resolver<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
+  needsBackgroundReinterpret?: Resolver<ResolversTypes['Boolean'], ParentType, ContextType>;
+  success?: Resolver<ResolversTypes['Boolean'], ParentType, ContextType>;
+  unit?: Resolver<Maybe<ResolversTypes['MeasureUnit']>, ParentType, ContextType>;
+  __isTypeOf?: IsTypeOfResolverFn<ParentType, ContextType>;
 }>;
 
 export type UsageContributorResolvers<ContextType = ApiContext, ParentType extends ResolversParentTypes['UsageContributor'] = ResolversParentTypes['UsageContributor']> = ResolversObject<{
@@ -4851,6 +5226,7 @@ export type Resolvers<ContextType = ApiContext> = ResolversObject<{
   DuplicateResolution?: DuplicateResolutionResolvers<ContextType>;
   DuplicateResolutionPreview?: DuplicateResolutionPreviewResolvers<ContextType>;
   DuplicateSignals?: DuplicateSignalsResolvers<ContextType>;
+  EnsureGrammarReviewPayload?: EnsureGrammarReviewPayloadResolvers<ContextType>;
   EntityRef?: EntityRefResolvers<ContextType>;
   EvernoteMetadata?: EvernoteMetadataResolvers<ContextType>;
   FailedUrlCheck?: FailedUrlCheckResolvers<ContextType>;
@@ -4861,7 +5237,9 @@ export type Resolvers<ContextType = ApiContext> = ResolversObject<{
   Ingredient?: IngredientResolvers<ContextType>;
   IngredientAlias?: IngredientAliasResolvers<ContextType>;
   IngredientBlock?: IngredientBlockResolvers<ContextType>;
+  IngredientComposedRecipe?: IngredientComposedRecipeResolvers<ContextType>;
   IngredientCounts?: IngredientCountsResolvers<ContextType>;
+  IngredientDefinition?: IngredientDefinitionResolvers<ContextType>;
   IngredientLine?: IngredientLineResolvers<ContextType>;
   IngredientLineStats?: IngredientLineStatsResolvers<ContextType>;
   IngredientOption?: IngredientOptionResolvers<ContextType>;
@@ -4881,6 +5259,8 @@ export type Resolvers<ContextType = ApiContext> = ResolversObject<{
   LexiconPage?: LexiconPageResolvers<ContextType>;
   LiveParseMetrics?: LiveParseMetricsResolvers<ContextType>;
   MarkNoisePayload?: MarkNoisePayloadResolvers<ContextType>;
+  MarkNoteComponentPayload?: MarkNoteComponentPayloadResolvers<ContextType>;
+  MeasureUnit?: MeasureUnitResolvers<ContextType>;
   Mention?: MentionResolvers<ContextType>;
   ModifierUsage?: ModifierUsageResolvers<ContextType>;
   Mutation?: MutationResolvers<ContextType>;
@@ -4888,6 +5268,8 @@ export type Resolvers<ContextType = ApiContext> = ResolversObject<{
   MutationPayload?: MutationPayloadResolvers<ContextType>;
   NamedTag?: NamedTagResolvers<ContextType>;
   Note?: NoteResolvers<ContextType>;
+  NoteComponent?: NoteComponentResolvers<ContextType>;
+  NoteEditPayload?: NoteEditPayloadResolvers<ContextType>;
   NoteImage?: NoteImageResolvers<ContextType>;
   NoteSource?: NoteSourceResolvers<ContextType>;
   NoteStatusCounts?: NoteStatusCountsResolvers<ContextType>;
@@ -4938,6 +5320,8 @@ export type Resolvers<ContextType = ApiContext> = ResolversObject<{
   UnknownExpression?: UnknownExpressionResolvers<ContextType>;
   UnknownExpressionsPage?: UnknownExpressionsPageResolvers<ContextType>;
   UnknownPhrase?: UnknownPhraseResolvers<ContextType>;
+  UnmarkNoteComponentPayload?: UnmarkNoteComponentPayloadResolvers<ContextType>;
+  UpsertUnitPayload?: UpsertUnitPayloadResolvers<ContextType>;
   UsageContributor?: UsageContributorResolvers<ContextType>;
   UsageCounts?: UsageCountsResolvers<ContextType>;
   UsageStatusCounts?: UsageStatusCountsResolvers<ContextType>;

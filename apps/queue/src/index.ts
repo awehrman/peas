@@ -38,6 +38,7 @@ import { LOG_MESSAGES, LoggerFactory } from "./utils/standardized-logger";
 import { subscribeToLexiconRevisions } from "./services/ingredient/lexicon-cache";
 import { scheduleMaintenanceJobs } from "./services/reinterpret/schedules";
 import { scheduleSourceJobs } from "./services/source/schedules";
+import { closeWorkers } from "./workers/shared/worker-factory";
 import { startWorkers } from "./workers/startup";
 
 // Type guard to check if value is an Error
@@ -144,7 +145,7 @@ async function initializeApp() {
       parseAllowedOrigins(process.env.CORS_ALLOWED_ORIGINS)
     )
   );
-  // /upload has its own size and rate limits, mounted with its route
+  // /upload skips the global size/rate limits; its UPLOAD_* budget is applied at mount below
   const isUploadRequest = (req: express.Request) => req.path.startsWith("/upload");
   // One recipe list page requests dozens of images
   const isLocalImageRequest = (req: express.Request) =>
@@ -164,42 +165,6 @@ async function initializeApp() {
   );
 
   app.use(express.json({ limit: SERVER_DEFAULTS.REQUEST_SIZE_LIMIT }));
-
-  app.use(
-    (
-      error: unknown,
-      req: express.Request,
-      res: express.Response,
-      _next: express.NextFunction
-    ) => {
-      const properError = createError(error);
-      const errorType =
-        serviceContainer.errorHandler.classifyError(properError);
-      serviceContainer.errorHandler.createJobError(properError, {
-        operation: "express_error_middleware",
-        path: req.path,
-        method: req.method,
-        userAgent: req.get("User-Agent"),
-        timestamp: new Date(),
-      });
-
-      serviceContainer.errorHandler.logError(properError, {
-        operation: "express_error_middleware",
-        path: req.path,
-        method: req.method,
-        timestamp: new Date(),
-      });
-
-      res.status(HttpStatus.INTERNAL_SERVER_ERROR).json({
-        error: {
-          message: properError.message,
-          type: errorType,
-          code: "INTERNAL_ERROR",
-        },
-        timestamp: new Date().toISOString(),
-      });
-    }
-  );
 
   // Bull-Board setup with error handling
   const serverAdapter = new ExpressAdapter();
@@ -296,50 +261,44 @@ initializeApp()
       });
     });
 
-    // Graceful shutdown handler
-    const gracefulShutdown = async (signal: string) => {
-      serviceContainer.logger.log(
-        `🛑 Received ${signal}. Starting graceful shutdown...`,
-        "info"
-      );
-
-      try {
-        // Get managers from factory for shutdown
-        const dbManager = ManagerFactory.createDatabaseManager();
-        const cacheMgr = ManagerFactory.createCacheManager();
-        const metricsMgr = ManagerFactory.createMetricsCollector();
-
-        // Stop database and cache managers
-        await dbManager.shutdown();
-        await cacheMgr.disconnect();
-
-        // Stop metrics collection
-        metricsMgr.stopCollection();
-
-        await serviceContainer.close();
-        serviceContainer.logger.log(
-          "✅ Graceful shutdown completed successfully",
-          "info"
-        );
-        // eslint-disable-next-line no-process-exit
-        process.exit(0);
-      } catch (error) {
+    // Must be registered after all routes so next(err) from handlers reaches it
+    app.use(
+      (
+        error: unknown,
+        req: express.Request,
+        res: express.Response,
+        _next: express.NextFunction
+      ) => {
         const properError = createError(error);
+        const errorType =
+          serviceContainer.errorHandler.classifyError(properError);
         serviceContainer.errorHandler.createJobError(properError, {
-          operation: "graceful_shutdown",
+          operation: "express_error_middleware",
+          path: req.path,
+          method: req.method,
+          userAgent: req.get("User-Agent"),
           timestamp: new Date(),
         });
+
         serviceContainer.errorHandler.logError(properError, {
-          operation: "graceful_shutdown",
+          operation: "express_error_middleware",
+          path: req.path,
+          method: req.method,
           timestamp: new Date(),
         });
-        // eslint-disable-next-line no-process-exit
-        process.exit(1); // Exit with error code instead of throwing
+
+        res.status(HttpStatus.INTERNAL_SERVER_ERROR).json({
+          error: {
+            message: "Internal server error",
+            type: errorType,
+            code: "INTERNAL_ERROR",
+          },
+          timestamp: new Date().toISOString(),
+        });
       }
-    };
+    );
 
     // Start the server
-
     const server = app.listen(serviceContainer.config.port, () => {
       serviceContainer.logger.log(
         `🚀 Server running on port ${serviceContainer.config.port}`,
@@ -425,6 +384,57 @@ initializeApp()
       process.exit(1); // Exit with error code instead of throwing
     });
 
+    let isShuttingDown = false;
+    const gracefulShutdown = async (signal: string) => {
+      if (isShuttingDown) return;
+      isShuttingDown = true;
+
+      serviceContainer.logger.log(
+        `🛑 Received ${signal}. Starting graceful shutdown...`,
+        "info"
+      );
+
+      try {
+        await new Promise<void>((resolve) => {
+          server.close(() => resolve());
+          // If the server was never listening, close may not call back
+          setTimeout(resolve, 5_000).unref();
+        });
+
+        if (serviceContainer._workers) {
+          await closeWorkers(serviceContainer._workers, serviceContainer);
+        }
+
+        const dbManager = ManagerFactory.createDatabaseManager();
+        const cacheMgr = ManagerFactory.createCacheManager();
+        const metricsMgr = ManagerFactory.createMetricsCollector();
+
+        await dbManager.shutdown();
+        await cacheMgr.disconnect();
+        metricsMgr.stopCollection();
+
+        await serviceContainer.close();
+        serviceContainer.logger.log(
+          "✅ Graceful shutdown completed successfully",
+          "info"
+        );
+        // eslint-disable-next-line no-process-exit
+        process.exit(0);
+      } catch (error) {
+        const properError = createError(error);
+        serviceContainer.errorHandler.createJobError(properError, {
+          operation: "graceful_shutdown",
+          timestamp: new Date(),
+        });
+        serviceContainer.errorHandler.logError(properError, {
+          operation: "graceful_shutdown",
+          timestamp: new Date(),
+        });
+        // eslint-disable-next-line no-process-exit
+        process.exit(1);
+      }
+    };
+
     // Handle uncaught exceptions
     process.on("uncaughtException", (error) => {
       const properError = createError(error);
@@ -436,7 +446,7 @@ initializeApp()
         operation: "uncaught_exception",
         timestamp: new Date(),
       });
-      gracefulShutdown("uncaught exception");
+      void gracefulShutdown("uncaught exception");
     });
 
     // Handle unhandled promise rejections
@@ -452,12 +462,16 @@ initializeApp()
         promise: promise.toString(),
         timestamp: new Date(),
       });
-      gracefulShutdown("unhandled rejection");
+      void gracefulShutdown("unhandled rejection");
     });
 
     // Handle graceful shutdown signals
-    process.on("SIGTERM", () => gracefulShutdown("SIGTERM"));
-    process.on("SIGINT", () => gracefulShutdown("SIGINT"));
+    process.on("SIGTERM", () => {
+      void gracefulShutdown("SIGTERM");
+    });
+    process.on("SIGINT", () => {
+      void gracefulShutdown("SIGINT");
+    });
   })
   .catch((error) => {
     const logger = LoggerFactory.getLogger();

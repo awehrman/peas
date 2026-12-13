@@ -1,4 +1,3 @@
-"use client";
 
 import { type FormEvent, type ReactNode, useId, useState } from "react";
 

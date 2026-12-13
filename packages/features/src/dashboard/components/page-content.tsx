@@ -1,4 +1,3 @@
-"use client";
 
 import { type CleanupAllDataResult, CleanupCard } from "./cleanup-card";
 import {
@@ -49,17 +48,17 @@ export function DashboardPageContent({
       <div className="grid gap-6 md:grid-cols-2 xl:grid-cols-4">
         <StatCard
           title="Most-used ingredients"
-          description="Concepts by ingredient lines that mention them"
+          description="Catalog ingredients by how many lines resolve to them"
         >
           <RankedList
             label="Most-used ingredients"
             unit={["line", "lines"]}
-            emptyLabel="No lines have been resolved to concepts yet."
+            emptyLabel="No ingredient lines have been resolved yet."
             items={stats.topConcepts.map((concept) => ({
               key: concept.conceptId,
               label: concept.name,
               count: concept.lineCount,
-              href: `/concepts/${encodeURIComponent(concept.conceptId)}`,
+              href: `/ingredients?id=${encodeURIComponent(concept.conceptId)}`,
             }))}
           />
         </StatCard>
@@ -153,7 +152,7 @@ function OverviewTiles({ stats }: { stats: DashboardStats }): ReactNode {
         }
       />
       <StatTile
-        label="Concepts"
+        label="Ingredients"
         value={stats.conceptCount}
         detail={
           <div className="flex flex-col gap-1.5 pt-1">
@@ -162,11 +161,11 @@ function OverviewTiles({ stats }: { stats: DashboardStats }): ReactNode {
                 stats.verifiedConceptCount,
                 stats.conceptCount
               )}
-              aria-label="Concepts verified"
+              aria-label="Ingredients approved"
             />
-            <AppLink href="/concepts" className="hover:underline">
+            <AppLink href="/ingredients" className="hover:underline">
               {formatPercent(stats.verifiedConceptCount, stats.conceptCount)}{" "}
-              verified
+              approved
             </AppLink>
           </div>
         }

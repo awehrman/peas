@@ -95,25 +95,57 @@ SegmentJoin
 Segment
   = lead:LeadingQuantity _ (Of _)? phrase:Phrase
     {
-      return { ...here(), quantity: lead.quantity, modifiers: lead.modifiers, items: phrase.items, trailing: phrase.trailing };
+      return { ...here(), quantity: lead.quantity, modifiers: lead.modifiers, items: phrase.items, trailing: phrase.trailing, yieldFrom: null };
     }
   // "1 cup", "6 cloves": a quantity with nothing after it
   / lead:LeadingQuantity _ !.
     {
-      return { ...here(), quantity: lead.quantity, modifiers: lead.modifiers, items: [], trailing: null };
+      return { ...here(), quantity: lead.quantity, modifiers: lead.modifiers, items: [], trailing: null, yieldFrom: null };
     }
   / quantity:BareQuantity _ phrase:Phrase
     {
-      return { ...here(), quantity, modifiers: [], items: phrase.items, trailing: phrase.trailing };
+      return { ...here(), quantity, modifiers: [], items: phrase.items, trailing: phrase.trailing, yieldFrom: null };
     }
   // "olive oil 2 tbsp", "garlic 2 cloves, sliced": the quantity follows the phrase
   / items:PostfixPhrase __ lead:PostfixQuantity trailing:Trailing?
     {
-      return { ...here(), quantity: lead.quantity, modifiers: lead.modifiers, items, trailing: trailing ?? null };
+      return { ...here(), quantity: lead.quantity, modifiers: lead.modifiers, items, trailing: trailing ?? null, yieldFrom: null };
+    }
+  // "Juice of 1 lemon", "Zest and juice of 1 orange": products measured by whole-food count
+  / products:YieldProductPhrase _ Of _ qty:BareQuantity _ &WordAhead source:YieldSourcePhrase
+    {
+      return {
+        ...here(),
+        quantity: qty,
+        modifiers: [],
+        items: products,
+        trailing: source.trailing,
+        yieldFrom: { quantity: qty, items: source.items, start: qty.start, end: source.end },
+      };
     }
   / phrase:Phrase
     {
-      return { ...here(), quantity: null, modifiers: [], items: phrase.items, trailing: phrase.trailing };
+      return { ...here(), quantity: null, modifiers: [], items: phrase.items, trailing: phrase.trailing, yieldFrom: null };
+    }
+
+// Product side of yield-from: stop before "of {amount}" so the source quantity stays out of the phrase.
+YieldProductPhrase
+  = !"," first:Item rest:(!( _ Of _ BareQuantity) !SegmentJoin _ !"," @Item)*
+    {
+      return [first, ...rest];
+    }
+
+YieldSourcePhrase
+  = !"," first:Item rest:(!SegmentJoin _ !"," @Item)* trailing:Trailing?
+    {
+      return { items: [first, ...rest], trailing: trailing ?? null, ...here() };
+    }
+
+// Reject "splash of 1% milk": after the amount, the source must start with a word, not "%".
+WordAhead
+  = &{
+      pendingToken = options.tokens.get(offset()) ?? null;
+      return pendingToken !== null && pendingToken.kind === "WORD";
     }
 
 PostfixPhrase

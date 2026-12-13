@@ -68,7 +68,7 @@ export async function upsertDiscoveries(
       update: keepExistingPayload
         ? { lastSeenRevision: revision }
         : { payload: toJson(payload), lastSeenRevision: revision },
-      select: { id: true, type: true },
+      select: { id: true, type: true, status: true },
     });
 
     if (candidate.evidence.length > 0) {
@@ -78,6 +78,18 @@ export async function upsertDiscoveries(
           ...evidence,
         })),
         skipDuplicates: true,
+      });
+    }
+
+    // Resolution review cards reopen when unsettled mentions still produce them after a prior settle.
+    if (
+      payload.type === "RESOLUTION_REVIEW" &&
+      (discovery.status === "RESOLVED" || discovery.status === "REJECTED") &&
+      candidate.evidence.length > 0
+    ) {
+      await tx.discovery.update({
+        where: { id: discovery.id },
+        data: { status: "OPEN", resolvedByDecisionId: null },
       });
     }
 
@@ -261,6 +273,11 @@ export async function getDiscoveryDetail(
     where: { id },
     include: {
       evidence: {
+        where: {
+          mention: {
+            parsedLine: { isActive: true, Note: { archivedAt: null } },
+          },
+        },
         take: exampleLimit,
         skip: exampleOffset,
         orderBy: { mentionId: "asc" },
@@ -305,4 +322,67 @@ export async function getDiscoveryDetail(
       spanEnd: evidence.spanEnd,
     })),
   };
+}
+
+/** Prefer food phrases, then modifiers, then resolution review, then anything else open. */
+const OPEN_DISCOVERY_TYPE_RANK: Partial<Record<DiscoveryType, number>> = {
+  UNKNOWN_FOOD_PHRASE: 0,
+  UNKNOWN_MODIFIER: 1,
+  RESOLUTION_REVIEW: 2,
+  AMBIGUOUS_MATCH: 3,
+  ATTRIBUTE_INTERPRETATION: 4,
+  IDENTITY_DECISION: 5,
+  GRAMMAR_REVIEW: 6,
+  RELATIONSHIP_SUGGESTION: 7,
+  STRUCTURAL_PATTERN: 8,
+  VERIFIED_DRIFT: 9,
+};
+
+/**
+ * One open Teach-queue discovery per mention (when evidence exists), for note-line deep links.
+ *
+ * @example
+ * await getOpenDiscoveryIdsForMentions([mentionId]) // Map { mentionId => discoveryId }
+ */
+export async function getOpenDiscoveryIdsForMentions(
+  mentionIds: readonly string[],
+  db: DbClient = prisma
+): Promise<Map<string, string>> {
+  const result = new Map<string, string>();
+  if (mentionIds.length === 0) return result;
+
+  const rows = await db.discoveryEvidence.findMany({
+    where: {
+      mentionId: { in: [...mentionIds] },
+      discovery: { status: "OPEN" },
+    },
+    select: {
+      mentionId: true,
+      discoveryId: true,
+      discovery: { select: { type: true, priority: true } },
+    },
+  });
+
+  const best = new Map<
+    string,
+    { discoveryId: string; rank: number; priority: number }
+  >();
+  for (const row of rows) {
+    const rank = OPEN_DISCOVERY_TYPE_RANK[row.discovery.type] ?? 99;
+    const current = best.get(row.mentionId);
+    if (
+      !current ||
+      rank < current.rank ||
+      (rank === current.rank && row.discovery.priority > current.priority)
+    ) {
+      best.set(row.mentionId, {
+        discoveryId: row.discoveryId,
+        rank,
+        priority: row.discovery.priority,
+      });
+    }
+  }
+  for (const [mentionId, value] of best)
+    result.set(mentionId, value.discoveryId);
+  return result;
 }

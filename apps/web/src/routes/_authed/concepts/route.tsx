@@ -1,12 +1,13 @@
-import { KnowledgeLayout } from "~/components/knowledge-layout";
-import { canCurateKnowledge } from "~/lib/permissions";
+import { Outlet, createFileRoute } from "@tanstack/react-router";
 
-import { createFileRoute, redirect } from "@tanstack/react-router";
-
-/** Concepts are part of the Knowledge section (see `canCurateKnowledge`). */
+/**
+ * Legacy Concepts catalog routes redirect to Ingredients (same FoodConcept ids).
+ * GraphQL Concept resolvers remain for Teach.
+ */
 export const Route = createFileRoute("/_authed/concepts")({
-  beforeLoad: ({ context }) => {
-    if (!canCurateKnowledge(context.viewer)) throw redirect({ to: "/ingredients" });
-  },
-  component: KnowledgeLayout,
+  component: ConceptsRedirectLayout,
 });
+
+function ConceptsRedirectLayout() {
+  return <Outlet />;
+}

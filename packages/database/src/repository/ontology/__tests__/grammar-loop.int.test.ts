@@ -30,6 +30,7 @@ import {
   getHealthTrends,
   takeCorpusHealthSnapshot,
 } from "../health-trends.js";
+import { reinterpretAffected } from "../preview.js";
 import { loadResolverSnapshot } from "../resolver-context.js";
 
 async function context(): Promise<ResolverContext> {
@@ -118,6 +119,42 @@ describe.skipIf(!hasTestDatabase)("grammar evolution loop (integration)", () => 
         })
       ).id
     )).rejects.toThrow("Only structural patterns");
+  });
+
+  it("resolves an unknown-food discovery once reinterpreted lines no longer show it", async () => {
+    const userId = await createUser();
+    const { lineIds } = await importLines(["1 cup basil"]);
+    const discovery = await prisma.discovery.findUniqueOrThrow({
+      where: {
+        type_key: { type: "UNKNOWN_FOOD_PHRASE", key: "basil" },
+      },
+    });
+    expect(discovery).toMatchObject({ status: "OPEN", mentionCount: 1 });
+
+    const applied = await applyDecision({
+      payload: {
+        type: "CREATE_CONCEPT",
+        canonicalName: "basil",
+        phrase: "basil",
+        relationships: [],
+        plural: null,
+      },
+      userId,
+    });
+    await reinterpretAffected(applied.payload);
+
+    expect(
+      await prisma.discovery.findUniqueOrThrow({
+        where: { id: discovery.id },
+        select: { status: true, mentionCount: true },
+      })
+    ).toEqual({ status: "RESOLVED", mentionCount: 0 });
+    expect(
+      await prisma.ingredientMention.findFirstOrThrow({
+        where: { parsedLineId: lineIds[0] },
+        select: { resolutionStatus: true },
+      })
+    ).toMatchObject({ resolutionStatus: "AUTO_RESOLVED" });
   });
 
   it("resolves a structural discovery once reparsed lines no longer show it", async () => {

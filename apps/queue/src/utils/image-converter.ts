@@ -11,6 +11,12 @@ import type { StructuredLogger } from "../types";
  * @param logger - Logger instance for debugging
  * @returns Promise<boolean> - True if conversion was successful
  */
+async function readImageBuffer(inputPath: string): Promise<Buffer> {
+  // Read into memory so sharp can sniff magic bytes even when the path has no extension
+  // (Evernote exports blobs named "Evernote" with no suffix).
+  return fs.readFile(inputPath);
+}
+
 export async function convertBinaryImageToPng(
   inputPath: string,
   outputPath: string,
@@ -21,8 +27,8 @@ export async function convertBinaryImageToPng(
       `[IMAGE_CONVERTER] Converting binary image to PNG: ${inputPath} -> ${outputPath}`
     );
 
-    // Use sharp to convert the image to PNG
-    await sharp(inputPath).png().toFile(outputPath);
+    const buffer = await readImageBuffer(inputPath);
+    await sharp(buffer).rotate().png().toFile(outputPath);
 
     // Verify the converted file exists and has content
     const stats = await fs.stat(outputPath);
@@ -55,8 +61,8 @@ export async function convertBinaryImageToJpg(
       `[IMAGE_CONVERTER] Converting binary image to JPG: ${inputPath} -> ${outputPath}`
     );
 
-    // Use sharp to convert the image to JPG
-    await sharp(inputPath).jpeg({ quality: 90 }).toFile(outputPath);
+    const buffer = await readImageBuffer(inputPath);
+    await sharp(buffer).rotate().jpeg({ quality: 90 }).toFile(outputPath);
 
     // Verify the converted file exists and has content
     const stats = await fs.stat(outputPath);

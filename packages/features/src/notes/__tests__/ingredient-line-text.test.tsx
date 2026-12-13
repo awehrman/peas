@@ -68,8 +68,10 @@ describe("IngredientLineText", () => {
         mentions={[salt, pepper]}
       />
     );
-    expect(container).toHaveTextContent("salt (food) and pepper (food)");
-    expect(screen.getAllByText("(food)")).toHaveLength(2);
+    expect(container).toHaveTextContent(
+      "salt (ingredient) and pepper (ingredient)"
+    );
+    expect(screen.getAllByText("(ingredient)")).toHaveLength(2);
   });
 
   it("falls back to the raw line with its parse state", () => {

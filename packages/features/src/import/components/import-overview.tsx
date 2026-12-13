@@ -1,4 +1,3 @@
-"use client";
 
 import { ImportNoteList } from "./import-note-list";
 

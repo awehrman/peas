@@ -10,6 +10,8 @@ import type {
   ConceptStatus,
   EntryStatus,
   FoodRelationshipType,
+  LexiconRole,
+  LexiconTermKind,
   Prisma,
   TriState,
   ValueSource,
@@ -21,6 +23,20 @@ export interface MergeConflict {
   key: string;
   survivorValue: TriState;
   mergedValue: TriState;
+}
+
+/**
+ * Kind for a FOOD name after its concept is absorbed: the survivor's own CANONICAL/PLURAL stay put, so absorbed CANONICAL (and a second PLURAL) become ALIAS alternate names.
+ */
+export function aliasKindAfterMerge(
+  role: LexiconRole,
+  kind: LexiconTermKind | null,
+  survivorHasPlural: boolean
+): LexiconTermKind | null {
+  if (role !== "FOOD") return kind;
+  if (kind === "CANONICAL") return "ALIAS";
+  if (kind === "PLURAL" && survivorHasPlural) return "ALIAS";
+  return kind;
 }
 
 export class MergeConflictError extends OntologyError {
@@ -49,6 +65,15 @@ const MergeSnapshotSchema = z.object({
     mergedIntoId: z.string().nullable(),
   }),
   movedEntryIds: z.array(z.string()),
+  /** FOOD names demoted to ALIAS when their concept was absorbed (usually former CANONICAL / extra PLURAL). */
+  demotedEntryKinds: z
+    .array(
+      z.object({
+        id: z.string(),
+        previousKind: z.string().nullable(),
+      })
+    )
+    .default([]),
   deprecatedEntries: z.array(
     z.object({ id: z.string(), previous: z.string() })
   ),
@@ -96,7 +121,7 @@ const MergeSnapshotSchema = z.object({
 type MergeSnapshot = z.infer<typeof MergeSnapshotSchema>;
 
 /**
- * Merges `mergedId` into `survivorId` in the caller's transaction (Phase 4g): entries, relationships, classifications, attributes, applicability, mentions (verified ones too, since a merge keeps identity), legacy mappings, products, substitutions, and tags move to the survivor; the merged concept becomes DEPRECATED with `mergedIntoId`. Conflicting classifications abort with `MergeConflictError`, and a merge that would loop the hierarchy aborts with `OntologyError`. Returns the ConceptMergeRecord id.
+ * Merges `mergedId` into `survivorId` in the caller's transaction (Phase 4g): entries, relationships, classifications, attributes, applicability, mentions (verified ones too, since a merge keeps identity), legacy mappings, products, substitutions, and tags move to the survivor; absorbed FOOD CANONICAL names (and a second PLURAL) become ALIAS alternate names; the merged concept becomes DEPRECATED with `mergedIntoId`. Conflicting classifications abort with `MergeConflictError`, and a merge that would loop the hierarchy aborts with `OntologyError`. Returns the ConceptMergeRecord id.
  *
  * @example
  * await mergeConcepts(tx, { survivorId: scallion, mergedId: greenOnion, decisionId })
@@ -129,6 +154,7 @@ export async function mergeConcepts(
   const snapshot: MergeSnapshot = {
     concept: { status: merged.status, mergedIntoId: merged.mergedIntoId },
     movedEntryIds: [],
+    demotedEntryKinds: [],
     deprecatedEntries: [],
     movedRelationships: [],
     deletedRelationships: [],
@@ -189,12 +215,22 @@ export async function mergeConcepts(
     }
   }
 
-  // Entries: re-point unless the survivor already has the same text.
+  // Entries: re-point unless the survivor already has the same text. Absorbed
+  // CANONICAL names (and spare PLURALs) become ALIAS so they show as alternate names.
   const entries = await tx.lexiconEntry.findMany({
     where: { conceptId: mergedId },
-    select: { id: true, matchKey: true, status: true },
+    select: { id: true, matchKey: true, status: true, kind: true, role: true },
   });
   const survivorTarget = `food:${survivorId}`;
+  const survivorHasPlural =
+    (await tx.lexiconEntry.count({
+      where: {
+        conceptId: survivorId,
+        role: "FOOD",
+        kind: "PLURAL",
+        status: { not: "DEPRECATED" },
+      },
+    })) > 0;
   for (const entry of entries) {
     const duplicate = await tx.lexiconEntry.findUnique({
       where: {
@@ -218,9 +254,24 @@ export async function mergeConcepts(
       }
     } else {
       snapshot.movedEntryIds.push(entry.id);
+      const nextKind = aliasKindAfterMerge(
+        entry.role,
+        entry.kind,
+        survivorHasPlural
+      );
+      if (nextKind !== entry.kind) {
+        snapshot.demotedEntryKinds.push({
+          id: entry.id,
+          previousKind: entry.kind,
+        });
+      }
       await tx.lexiconEntry.update({
         where: { id: entry.id },
-        data: { conceptId: survivorId, targetKey: survivorTarget },
+        data: {
+          conceptId: survivorId,
+          targetKey: survivorTarget,
+          ...(nextKind !== entry.kind ? { kind: nextKind } : {}),
+        },
       });
     }
   }
@@ -461,6 +512,12 @@ export async function undoMerge(
     await tx.lexiconEntry.update({
       where: { id },
       data: { conceptId: mergedId, targetKey: `food:${mergedId}` },
+    });
+  }
+  for (const entry of snapshot.demotedEntryKinds) {
+    await tx.lexiconEntry.update({
+      where: { id: entry.id },
+      data: { kind: entry.previousKind as LexiconTermKind | null },
     });
   }
   for (const entry of snapshot.deprecatedEntries) {

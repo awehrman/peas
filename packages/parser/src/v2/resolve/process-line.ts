@@ -60,6 +60,7 @@ export function processIngredientLine(
     lexicon: context.lexicon,
     mode,
     segmentationLimit,
+    units: context.units,
   }).map((line) => ({
     line,
     mentions: line.segments.flatMap((segment, index) =>

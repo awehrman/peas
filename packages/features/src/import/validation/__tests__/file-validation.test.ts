@@ -29,6 +29,17 @@ describe("file-validation", () => {
       expect(result.success).toBe(true);
     });
 
+    it("should accept Evernote extensionless resource blobs", () => {
+      for (const type of ["", "application/octet-stream"]) {
+        const result = fileValidationSchema.safeParse({
+          name: "Homemade Udon files/Evernote",
+          type,
+          size: 12_345,
+        });
+        expect(result.success).toBe(true);
+      }
+    });
+
     it("should reject invalid file types", () => {
       const invalidFile = createInvalidFile("document.pdf");
       const result = fileValidationSchema.safeParse(invalidFile);

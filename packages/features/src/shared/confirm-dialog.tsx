@@ -1,4 +1,3 @@
-"use client";
 
 import { InlineError } from "./inline-error";
 import type { MutationResult } from "./mutation-result";

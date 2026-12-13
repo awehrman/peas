@@ -1,16 +1,19 @@
-"use client";
-
-import { ConceptPicker } from "./concept-picker";
+import {
+  type IngredientCurationActions,
+  MentionAnnotator,
+} from "./mention-annotator";
 import { MentionDetails, MentionStatusBadge } from "./mention-details";
 import type {
   ApplyDecisionResult,
   ConceptRef,
   DecisionPayload,
   MentionStatus,
+  PreviewDecision,
   ResolutionCandidateView,
   ResolutionView,
   SearchConcepts,
   SyntaxToken,
+  TeachVocabulary,
   TextSpan,
 } from "./types";
 
@@ -21,10 +24,12 @@ import {
   Collapsible,
   CollapsibleContent,
   CollapsibleTrigger,
+  cn,
 } from "@peas/components";
 import { ChevronDown } from "lucide-react";
 
-import { InlineError, type MutationAction, useMutation } from "../shared";
+import { AppLink } from "../app-navigation";
+import { type MutationAction, useMutation } from "../shared";
 
 /** A stored v2 mention, as the note page shows it. */
 export interface NoteMention {
@@ -39,6 +44,8 @@ export interface NoteMention {
   tokens: SyntaxToken[];
   candidates: ResolutionCandidateView[];
   unresolved: TextSpan[];
+  /** Open Teach-queue discovery for this mention, when one exists. */
+  openDiscoveryId?: string | null;
 }
 
 export interface MentionCorrectionActions {
@@ -47,16 +54,82 @@ export interface MentionCorrectionActions {
     ApplyDecisionResult
   >;
   onSearchConcepts?: SearchConcepts;
+  onPreviewDecision?: PreviewDecision;
+  /** Full ingredient card actions for Existing / Create new in the annotator. */
+  ingredientCuration?: IngredientCurationActions;
+  /** Attribute / preparation / degree keys for lexicon labeling. */
+  vocabulary?: TeachVocabulary | null;
+}
+
+function needsTeaching(status: MentionStatus): boolean {
+  return status === "UNRESOLVED" || status === "NEEDS_REVIEW";
 }
 
 /**
- * The v2 reading of a line, collapsed to a status and a one-line summary. Admins can correct it: the mention becomes verified, and optionally the phrase is taught as an alias.
+ * Initial word selection: only unknown/unresolved spans. Never pre-select a resolved ingredient or the whole line.
+ */
+export function defaultTeachPhrase(mention: NoteMention): string {
+  if (mention.unresolved.length === 1) {
+    const only = mention.unresolved[0]?.text.trim();
+    if (only) return only;
+  }
+  if (mention.unresolved.length > 1) {
+    // Keep one span intact (commas/punctuation) so the annotator can match it on the line.
+    const longest = [...mention.unresolved].sort(
+      (a, b) => b.text.length - a.text.length
+    )[0];
+    if (longest?.text.trim()) return longest.text.trim();
+  }
+  const unknowns = mention.tokens.filter((token) => token.kind === "UNKNOWN");
+  if (unknowns.length === 0) return "";
+  const start = Math.min(...unknowns.map((token) => token.span.start));
+  const end = Math.max(...unknowns.map((token) => token.span.end));
+  const between = mention.tokens.filter(
+    (token) => token.span.start >= start && token.span.end <= end
+  );
+  if (between.some((token) => token.kind !== "UNKNOWN")) return "";
+  return mention.rawText.slice(start, end).trim();
+}
+
+/**
+ * Adjacent FOOD token before an unresolved span, when the head concept is known —
+ * used to suggest PART_OF when creating "thyme leaves" after thyme.
+ */
+export function suggestedParentFromMention(
+  mention: NoteMention
+): ConceptRef | null {
+  if (!mention.concept) return null;
+  const hasUnresolvedAfterFood = mention.tokens.some(
+    (token, index) =>
+      token.roles.includes("FOOD") &&
+      mention.tokens
+        .slice(index + 1)
+        .some(
+          (later) =>
+            later.kind === "UNKNOWN" ||
+            mention.unresolved.some(
+              (span) =>
+                span.start === later.span.start && span.end === later.span.end
+            )
+        )
+  );
+  if (hasUnresolvedAfterFood || mention.unresolved.length > 0)
+    return mention.concept;
+  return null;
+}
+
+/**
+ * The v2 reading of a line. Curators can teach any mention; unresolved ones
+ * open the annotator by default.
  */
 export function MentionPanel({
   lineText,
   mentions,
   onCorrectMention,
   onSearchConcepts,
+  onPreviewDecision,
+  ingredientCuration,
+  vocabulary = null,
 }: {
   lineText: string;
   mentions: NoteMention[];
@@ -74,6 +147,9 @@ export function MentionPanel({
           mention={mention}
           onCorrectMention={onCorrectMention}
           onSearchConcepts={onSearchConcepts}
+          onPreviewDecision={onPreviewDecision}
+          ingredientCuration={ingredientCuration}
+          vocabulary={vocabulary}
         />
       ))}
     </ul>
@@ -85,37 +161,31 @@ function MentionRow({
   mention,
   onCorrectMention,
   onSearchConcepts,
+  onPreviewDecision,
+  ingredientCuration,
+  vocabulary,
 }: {
   lineText: string;
   mention: NoteMention;
 } & MentionCorrectionActions): ReactNode {
+  // Keep rows collapsed by default so a note with many unresolved mentions doesn't leave a short Instructions card stranded above a huge empty viewport.
   const [isOpen, setIsOpen] = useState(false);
-  const [isCorrecting, setIsCorrecting] = useState(false);
-  const [concept, setConcept] = useState<ConceptRef | null>(mention.concept);
-  const [teach, setTeach] = useState(false);
-  const correct = useMutation(onCorrectMention);
+  const [isTeaching, setIsTeaching] = useState(false);
   const [confirmation, setConfirmation] = useState<string | null>(null);
-
-  async function handleCorrect() {
-    if (!concept) return;
-    const result = await correct.run(
-      {
-        type: "CORRECT_MENTION",
-        mentionId: mention.id,
-        conceptId: concept.id,
-        attributeValueIds: [],
-        ...(teach ? { teachPhrase: mention.rawText } : {}),
-      },
-      null
-    );
-    if (result.success) {
-      setIsCorrecting(false);
-      setConfirmation(result.data?.summary ?? "Corrected");
-    }
-  }
+  const [lastDecisionId, setLastDecisionId] = useState<string | null>(null);
+  const canTeach = Boolean(onCorrectMention && onSearchConcepts);
+  const revert = useMutation(onCorrectMention);
+  const teachNeeded = needsTeaching(mention.status);
 
   return (
-    <li className="rounded-md border border-greyscale-200 bg-white text-sm">
+    <li
+      className={cn(
+        "rounded-md border bg-white text-sm",
+        teachNeeded
+          ? "border-amber-300"
+          : "border-greyscale-200"
+      )}
+    >
       <Collapsible open={isOpen} onOpenChange={setIsOpen}>
         <CollapsibleTrigger className="flex w-full items-center gap-2 px-2 py-1 text-left">
           <MentionStatusBadge status={mention.status} />
@@ -123,6 +193,11 @@ function MentionRow({
             <span className="sr-only">Peas reads this as </span>
             {mention.summary.text}
           </span>
+          {mention.concept ? (
+            <span className="hidden max-w-[10rem] truncate text-xs text-greyscale-600 sm:inline">
+              {mention.concept.canonicalName}
+            </span>
+          ) : null}
           <ChevronDown
             className={isOpen ? "h-4 w-4 rotate-180" : "h-4 w-4"}
             aria-hidden="true"
@@ -139,65 +214,98 @@ function MentionRow({
             summary={mention.summary}
             candidates={mention.candidates}
             unresolved={mention.unresolved}
+            onPickCandidate={
+              canTeach
+                ? (candidate) => {
+                    void (async () => {
+                      const result = await onCorrectMention!(
+                        {
+                          type: "CORRECT_MENTION",
+                          mentionId: mention.id,
+                          conceptId: candidate.conceptId,
+                          attributeValueIds: [],
+                        },
+                        null
+                      );
+                      if (result.success) {
+                        setConfirmation(
+                          result.data?.summary ??
+                            `Assigned ${candidate.conceptName}`
+                        );
+                        setLastDecisionId(result.data?.decisionId ?? null);
+                      }
+                    })();
+                  }
+                : undefined
+            }
           />
           {confirmation ? (
-            <p role="status" className="text-success-900">
-              {confirmation}
-            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <p role="status" className="text-success-900">
+                {confirmation}
+              </p>
+              {lastDecisionId && onCorrectMention ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  disabled={revert.isPending}
+                  onClick={() => {
+                    void (async () => {
+                      const result = await revert.run(
+                        { type: "REVERT", decisionId: lastDecisionId },
+                        null
+                      );
+                      if (result.success) {
+                        setConfirmation(result.data?.summary ?? "Reverted");
+                        setLastDecisionId(null);
+                      }
+                    })();
+                  }}
+                >
+                  Undo
+                </Button>
+              ) : null}
+            </div>
           ) : null}
-          {onCorrectMention && onSearchConcepts ? (
-            isCorrecting ? (
-              <form
-                className="flex flex-col gap-2"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  void handleCorrect();
-                }}
-              >
-                <ConceptPicker
-                  label="Correct concept"
-                  value={concept}
-                  onChange={setConcept}
-                  onSearch={onSearchConcepts}
-                />
-                <label className="flex items-center gap-2">
-                  <input
-                    type="checkbox"
-                    checked={teach}
-                    onChange={(event) => setTeach(event.target.checked)}
-                  />
-                  Also teach “{mention.rawText}” as a name for it
-                </label>
-                <div className="flex gap-2">
-                  <Button
-                    type="submit"
-                    size="sm"
-                    disabled={!concept || correct.isPending}
-                  >
-                    {correct.isPending ? "Saving…" : "Save correction"}
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => setIsCorrecting(false)}
-                  >
-                    Cancel
-                  </Button>
-                </div>
-                <InlineError message={correct.error} />
-              </form>
-            ) : (
+          {canTeach ? (
+            <div className="flex flex-wrap gap-2">
               <Button
                 type="button"
                 size="sm"
-                variant="outline"
-                className="self-start"
-                onClick={() => setIsCorrecting(true)}
+                variant={isTeaching ? "secondary" : "outline"}
+                onClick={() => setIsTeaching((open) => !open)}
               >
-                Correct
+                {isTeaching ? "Hide teach" : "Teach this line"}
               </Button>
-            )
+              {mention.concept ? (
+                <AppLink
+                  href={`/ingredients?id=${mention.concept.id}`}
+                  className="self-center text-sm text-primary-700 underline"
+                >
+                  Open ingredient
+                </AppLink>
+              ) : null}
+            </div>
+          ) : null}
+          {canTeach && isTeaching ? (
+            <MentionAnnotator
+              lineText={lineText}
+              mentionId={mention.id}
+              initialSelectedText={defaultTeachPhrase(mention)}
+              suggestedParent={suggestedParentFromMention(mention)}
+              tokens={mention.tokens}
+              vocabulary={vocabulary ?? null}
+              onApplyDecision={onCorrectMention!}
+              onSearchConcepts={onSearchConcepts!}
+              onPreviewDecision={onPreviewDecision}
+              ingredientCuration={ingredientCuration}
+              onDone={(summary, decisionId) => {
+                setConfirmation(summary);
+                setLastDecisionId(decisionId ?? null);
+                setIsTeaching(false);
+              }}
+            />
           ) : null}
         </CollapsibleContent>
       </Collapsible>

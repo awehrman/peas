@@ -60,7 +60,7 @@ export class MemoryOptimizer {
       enableMemoryPooling: true,
       enableLeakDetection: true,
       maxHistorySize: 1000,
-      memoryThreshold: 100 * 1024 * 1024, // 100MB
+      memoryThreshold: 500 * 1024 * 1024, // 500MB
       cleanupInterval: 60000, // 1 minute
     };
 

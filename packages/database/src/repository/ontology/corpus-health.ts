@@ -1,3 +1,4 @@
+import { getDiscoveryCounts } from "./discoveries.js";
 import type { DbClient } from "./helpers.js";
 import { getReinterpretBacklog } from "./reinterpret-runs.js";
 
@@ -62,7 +63,10 @@ export async function getCorpusHealth(
       where: { parsedLine: activeLine },
       _count: { _all: true },
     }),
-    db.discovery.count({ where: { status: "OPEN" } }),
+    // Same OPEN gate as the Teach queue (identity cards need min notes).
+    getDiscoveryCounts(undefined, db).then((counts) =>
+      Object.values(counts).reduce((sum, count) => sum + (count ?? 0), 0)
+    ),
     db.discovery.findMany({
       where: { status: "OPEN", type: "UNKNOWN_FOOD_PHRASE" },
       orderBy: [{ mentionCount: "desc" }, { key: "asc" }],

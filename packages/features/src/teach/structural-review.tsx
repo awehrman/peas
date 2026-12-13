@@ -1,4 +1,3 @@
-"use client";
 
 import { type ReactNode, useState } from "react";
 
@@ -8,7 +7,7 @@ import { ConfirmDialog, type MutationAction } from "../shared";
 
 export const STRUCTURAL_REASON_LABELS: Record<string, string> = {
   UNPARSED: "Part of the line could not be parsed.",
-  QUANTITY_IN_PHRASE: "A number or unit is stranded inside the food phrase.",
+  QUANTITY_IN_PHRASE: "A number or unit is stranded inside the ingredient phrase.",
   HEADING: "This looks like a heading rather than an ingredient line.",
 };
 

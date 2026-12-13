@@ -41,7 +41,10 @@ function note(id: string, title: string, lines: string[]): NoteDetail {
       },
     ],
     instructions: [],
+    components: [],
+    html: lines.join("\n"),
     recipeId: null,
+    currentParserVersion: "2.3.0",
   };
 }
 

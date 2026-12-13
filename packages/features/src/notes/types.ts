@@ -23,7 +23,8 @@ export interface NoteListItem {
   title: string | null;
   status: NoteStatus;
   duplicateConfidence: number | null;
-  parsingErrorCount: number;
+  /** Active ingredient lines with leftover unknown text (unresolved mention or non-empty unresolved spans). */
+  parsedUnknownCount: number;
   ingredientLineCount: number;
   instructionLineCount: number;
   thumbnailUrl: string | null;
@@ -40,9 +41,27 @@ export interface NotesPageData {
   pageSize: number;
 }
 
+export const NOTE_SORT_FIELDS = [
+  "title",
+  "status",
+  "ingredients",
+  "instructions",
+  "unknowns",
+  "notebook",
+  "imported",
+] as const;
+
+export type NoteSortField = (typeof NOTE_SORT_FIELDS)[number];
+
+export const NOTE_SORT_DIRECTIONS = ["asc", "desc"] as const;
+
+export type NoteSortDirection = (typeof NOTE_SORT_DIRECTIONS)[number];
+
 export interface NotesFilters {
   status?: NoteStatus;
   query?: string;
+  sort?: NoteSortField;
+  direction?: NoteSortDirection;
 }
 
 export interface NoteIngredientLine {
@@ -98,5 +117,21 @@ export interface NoteDetail {
     isActive: boolean;
     lineKind?: string;
   }[];
+  /** Ingredient blocks marked as definitions of composed foods. */
+  components: NoteComponent[];
+  /** Stored note content: extracted lines joined by newlines. */
+  html: string;
   recipeId: string | null;
+  /** Running parser version used when reparsing this note. */
+  currentParserVersion: string;
+}
+
+/** An ingredient block on a note that defines a composed food. */
+export interface NoteComponent {
+  id: string;
+  blockIndex: number;
+  headingLineId: string | null;
+  headingText: string | null;
+  conceptId: string;
+  conceptName: string;
 }

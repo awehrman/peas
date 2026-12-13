@@ -1,5 +1,6 @@
 import {
   CreateIngredientDocument,
+  DeleteIngredientDocument,
   IngredientDetailDocument,
   type IngredientDetailQuery,
   IngredientNameOwnerDocument,
@@ -8,7 +9,10 @@ import {
   SearchIngredientsDocument,
 } from "~/graphql/generated";
 import { useMutationAction } from "~/lib/apollo/cache-coordinator-provider";
+import { toIngredientDetail } from "~/lib/ingredients";
+import { canCurateKnowledge } from "~/lib/permissions";
 import { optionalEnum, optionalText } from "~/lib/search";
+import { useTeachActions } from "~/lib/teach";
 
 import {
   type ComponentProps,
@@ -34,7 +38,6 @@ import {
   type IngredientSaveInput,
   IngredientsPageContent,
   groupIngredients,
-  isIngredientStoredProperty,
 } from "@peas/features";
 import { createFileRoute } from "@tanstack/react-router";
 import { z } from "zod";
@@ -124,20 +127,6 @@ function WithSelectedIngredient({
   );
 }
 
-/** The card's detail, with property states narrowed to stored properties (the API's enum also carries the computed dietary tags). */
-function toIngredientDetail(
-  ingredient: IngredientDetailQuery["ingredient"]
-): IngredientDetail | null {
-  if (!ingredient) return null;
-  return {
-    ...ingredient,
-    propertyStates: ingredient.propertyStates.flatMap(
-      ({ property, ...state }) =>
-        isIngredientStoredProperty(property) ? [{ ...state, property }] : []
-    ),
-  };
-}
-
 function IngredientsView({
   selected,
   onRender,
@@ -147,8 +136,10 @@ function IngredientsView({
 }) {
   const { listRef } = Route.useLoaderData();
   const { data } = useReadQuery(listRef);
+  const { viewer } = Route.useRouteContext();
   const search = Route.useSearch();
   const client = useApolloClient();
+  const canCurate = canCurateKnowledge(viewer);
   const view = search.view ?? "all";
   const grouping = search.group ?? "name";
   const onSave = useMutationAction(SaveIngredientDocument, {
@@ -162,6 +153,13 @@ function IngredientsView({
     payload: (result) => result.createIngredient,
     result: (result) => ({ id: result.createIngredient.id ?? "" }),
   });
+
+  const onDelete = useMutationAction(DeleteIngredientDocument, {
+    variables: (id: string) => ({ id }),
+    payload: (result) => result.deleteIngredient,
+  });
+
+  const { onApplyDecision, onPreviewDecision } = useTeachActions();
 
   const onSearch = useCallback(
     async (query: string, excludeId?: string): Promise<IngredientOption[]> => {
@@ -209,6 +207,9 @@ function IngredientsView({
     categoryOptions: data.ingredientCategoryNames,
     onSave,
     onCreate,
+    onDelete,
+    onMerge: canCurate ? onApplyDecision : undefined,
+    onPreviewMerge: canCurate ? onPreviewDecision : undefined,
     onSearch,
     onCheckName,
   };

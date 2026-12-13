@@ -2,7 +2,7 @@ import { DEFAULT_SCORING_CONFIG, type ScoringConfig } from "./scoring.js";
 
 import { z } from "zod";
 
-import { LEXICON_ROLES } from "../ast/types.js";
+import { LEXICON_ROLES, UNIT_DIMENSIONS } from "../ast/types.js";
 import { type Lexicon, buildLexicon } from "../lexicon/token-trie.js";
 import type { LexiconEntryInput } from "../lexicon/types.js";
 import {
@@ -12,6 +12,7 @@ import {
   HIERARCHICAL_RELATIONSHIP_TYPES,
   LEXICON_TERM_KINDS,
 } from "../ontology/types.js";
+import { UNIT_TABLE, type UnitDefinition } from "../quantity/units.js";
 
 /**
  * Everything the resolver needs, as plain data. Serializable so the queue can cache it in Redis by revision; the database builds it with `loadResolverSnapshot()`.
@@ -78,6 +79,21 @@ export const ResolverSnapshotSchema = z.object({
   conceptAttributes: z.array(
     z.object({ conceptId: z.uuid(), attributeValueId: z.uuid() })
   ),
+  /**
+   * Teachable measure units. Optional on older snapshots / offline tests; defaults to UNIT_TABLE.
+   */
+  units: z
+    .array(
+      z.object({
+        id: z.string().min(1),
+        dimension: z.enum(UNIT_DIMENSIONS),
+        display: z.string().min(1).optional(),
+        aliases: z.array(z.string().min(1)).min(1),
+        caseSensitiveAliases: z.array(z.string().min(1)).optional(),
+        abbreviations: z.array(z.string().min(1)).optional(),
+      })
+    )
+    .optional(),
   /** Normalized head phrase -> concept id -> share of verified mentions that chose it. */
   priorVerifiedShare: z
     .record(z.string(), z.record(z.string(), z.number().min(0).max(1)))
@@ -129,6 +145,8 @@ export interface ResolverContext {
   priorVerifiedShare: Readonly<
     Record<string, Readonly<Record<string, number>>>
   >;
+  /** Measure units used when parsing quantities (from DB or UNIT_TABLE). */
+  units: readonly UnitDefinition[];
   config: ScoringConfig;
 }
 
@@ -257,6 +275,7 @@ export function buildResolverContext(
     ),
     ontology,
     priorVerifiedShare: snapshot.priorVerifiedShare,
+    units: snapshot.units ?? UNIT_TABLE,
     config,
   };
 }

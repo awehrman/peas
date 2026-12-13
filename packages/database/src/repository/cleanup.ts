@@ -5,6 +5,11 @@ import { bumpRevision } from "./ontology/revision.js";
 export interface CleanupOptions {
   /** Also deletes food knowledge (see `OntologyCleanupCounts`), for starting over from the seeds. Off by default. */
   includeOntology?: boolean;
+  /**
+   * With `includeOntology`, keep VERIFIED (approved) concepts and the attribute/preparation vocabulary;
+   * still deletes proposed/deprecated concepts, decisions, review cards, and related catalogs.
+   */
+  preserveApproved?: boolean;
 }
 
 export interface ImportCleanupCounts {
@@ -46,11 +51,12 @@ export type CleanupCounts = ImportCleanupCounts &
 /**
  * Deletes everything an import created (DANGEROUS): notes, recipes, ingredient lines and their mentions, sources, note categories and tags, queue jobs, reinterpretation runs, corpus analytics snapshots (computed from those notes), and open or deferred discoveries left with no example lines. Users, food knowledge (concepts, lexicon, attributes, relationships), decisions, resolved and rejected discoveries, corpus health snapshots, and lexicon revisions are kept.
  *
- * With `includeOntology`, food knowledge goes too (see `deleteOntology`).
+ * With `includeOntology`, food knowledge goes too (see `deleteOntology`). With `preserveApproved`, verified concepts and the attribute/preparation vocabulary stay.
  *
  * @example
  * await cleanupAllData() // { deletedCounts: { notes: 12, ingredientLines: 340, ... } }
  * await cleanupAllData({ includeOntology: true }) // also { concepts: 33, lexiconEntries: 120, ... }
+ * await cleanupAllData({ includeOntology: true, preserveApproved: true }) // proposed concepts gone; verified kept
  */
 export async function cleanupAllData(
   options: CleanupOptions = {}
@@ -110,7 +116,14 @@ export async function cleanupAllData(
     };
     if (!options.includeOntology) return { deletedCounts };
 
-    return { deletedCounts: { ...deletedCounts, ...(await deleteOntology()) } };
+    return {
+      deletedCounts: {
+        ...deletedCounts,
+        ...(await deleteOntology({
+          preserveApproved: Boolean(options.preserveApproved),
+        })),
+      },
+    };
   } catch (error) {
     console.error("Failed to cleanup all data:", error);
     throw error;
@@ -118,35 +131,81 @@ export async function cleanupAllData(
 }
 
 /**
- * Deletes food knowledge in one transaction: concepts (with their relationships, classifications, substitutions, attributes, and merge records), ingredient-rule (CONCEPT) categories, every lexicon entry, attribute definitions, preparations, decisions, every review card, products, brands, ingredient tags, legacy ingredient mappings, and corpus health snapshots. Lexicon revisions are kept so the revision number keeps rising; a new "reset:ontology" revision tells cached lexicons to reload. Users are kept.
+ * Deletes food knowledge in one transaction. Full wipe removes concepts, lexicon, attributes, preparations, decisions, review cards, products, brands, tags, legacy mappings, and health snapshots. With `preserveApproved`, VERIFIED concepts (and their lexicon names / classifications) and the attribute/preparation vocabulary stay; proposed and deprecated concepts still go. Lexicon revisions are kept so the revision number keeps rising; a new reset revision tells cached lexicons to reload. Users are kept.
  */
-async function deleteOntology(): Promise<OntologyCleanupCounts> {
+async function deleteOntology(options: {
+  preserveApproved: boolean;
+}): Promise<OntologyCleanupCounts> {
   return prisma.$transaction(async (tx) => {
     const reviewCards = (await tx.discovery.deleteMany({})).count;
     const decisions = (await tx.lexiconDecision.deleteMany({})).count;
-    const lexiconEntries = (await tx.lexiconEntry.deleteMany({})).count;
     const legacyMappings = (await tx.legacyIngredientMapping.deleteMany({}))
       .count;
     const products = (await tx.foodProduct.deleteMany({})).count;
-    // A CONCEPT category without its concept matches nothing
-    const conceptCategories = (
-      await tx.category.deleteMany({ where: { kind: "CONCEPT" } })
-    ).count;
-    const concepts = (await tx.foodConcept.deleteMany({})).count;
-    const attributeDefinitions = (await tx.attributeDefinition.deleteMany({}))
-      .count;
-    const preparations = (await tx.preparationOperation.deleteMany({})).count;
     const brands = (await tx.brand.deleteMany({})).count;
     const ingredientTags = (await tx.ingredientTag.deleteMany({})).count;
     const healthSnapshots = (await tx.corpusHealthSnapshot.deleteMany({}))
       .count;
-    await bumpRevision(tx, "reset:ontology");
+
+    if (!options.preserveApproved) {
+      const lexiconEntries = (await tx.lexiconEntry.deleteMany({})).count;
+      const conceptCategories = (
+        await tx.category.deleteMany({ where: { kind: "CONCEPT" } })
+      ).count;
+      const concepts = (await tx.foodConcept.deleteMany({})).count;
+      const attributeDefinitions = (await tx.attributeDefinition.deleteMany({}))
+        .count;
+      const preparations = (await tx.preparationOperation.deleteMany({})).count;
+      await bumpRevision(tx, "reset:ontology");
+
+      return {
+        concepts,
+        lexiconEntries,
+        attributeDefinitions,
+        preparations,
+        decisions,
+        reviewCards,
+        products,
+        brands,
+        ingredientTags,
+        legacyMappings,
+        healthSnapshots,
+        conceptCategories,
+      };
+    }
+
+    // Drop ingredient-rule categories for foods that will not survive.
+    const conceptCategories = (
+      await tx.category.deleteMany({
+        where: {
+          kind: "CONCEPT",
+          OR: [
+            { conceptId: null },
+            { concept: { status: { not: "VERIFIED" } } },
+          ],
+        },
+      })
+    ).count;
+
+    const lexiconEntries = (
+      await tx.lexiconEntry.deleteMany({
+        where: { concept: { status: { not: "VERIFIED" } } },
+      })
+    ).count;
+
+    const concepts = (
+      await tx.foodConcept.deleteMany({
+        where: { status: { not: "VERIFIED" } },
+      })
+    ).count;
+
+    await bumpRevision(tx, "reset:ontology:preserve-approved");
 
     return {
       concepts,
       lexiconEntries,
-      attributeDefinitions,
-      preparations,
+      attributeDefinitions: 0,
+      preparations: 0,
       decisions,
       reviewCards,
       products,

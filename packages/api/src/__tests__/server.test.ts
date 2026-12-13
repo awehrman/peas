@@ -19,6 +19,7 @@ const database = vi.hoisted(() => ({
   searchIngredientOptions: vi.fn(),
   saveIngredientCard: vi.fn(),
   createIngredientConcept: vi.fn(),
+  deleteUnusedIngredientConcept: vi.fn(),
   reinterpretAffected: vi.fn(),
   addDecisionMentionsChanged: vi.fn(),
   listConcepts: vi.fn(),
@@ -30,6 +31,8 @@ const database = vi.hoisted(() => ({
   setSubstitution: vi.fn(),
   removeSubstitution: vi.fn(),
   setIngredientLineReviewStatus: vi.fn(),
+  markNoteComponent: vi.fn(),
+  unmarkNoteComponent: vi.fn(),
   promoteNoteToRecipe: vi.fn(),
   promoteCompletedNotesToRecipes: vi.fn(),
   updateRecipe: vi.fn(),
@@ -211,7 +214,10 @@ describe("GraphQL server", () => {
       tags: [],
       ingredientBlocks: [],
       instructions: [],
+      components: [],
+      html: "",
       recipeId: null,
+      currentParserVersion: "2.3.0",
     });
     const result = await run(
       `mutation { setLineReviewStatus(lineId: "l1", status: CORRECT) { __typename success message note { id title } ${EFFECT} } }`,
@@ -233,6 +239,87 @@ describe("GraphQL server", () => {
         lexiconRevision: null,
         reprocessingJobId: null,
       },
+    });
+  });
+
+  it("marks and unmarks a note component for a composed food", async () => {
+    database.markNoteComponent.mockResolvedValue({
+      id: "nc1",
+      noteId: "n1",
+      blockIndex: 1,
+      headingLineId: "l-head",
+      headingText: "For the Cumberland sauce:",
+      conceptId: "0193aaaaaaaaaaaaaaaaaaaaaaaa",
+      conceptName: "cumberland sauce",
+      recipeId: "r1",
+      recipeTitle: "Ham",
+      noteTitle: "Ham",
+    });
+    database.unmarkNoteComponent.mockResolvedValue({
+      id: "nc1",
+      noteId: "n1",
+      conceptId: "0193aaaaaaaaaaaaaaaaaaaaaaaa",
+    });
+
+    const marked = await run(
+      `mutation {
+        markNoteComponent(input: {
+          noteId: "n1"
+          blockIndex: 1
+          name: "Cumberland sauce"
+          linkRecipe: true
+        }) {
+          __typename success message
+          component { id blockIndex conceptId conceptName }
+          ${EFFECT}
+        }
+      }`,
+      user
+    );
+    expect(database.markNoteComponent).toHaveBeenCalledWith({
+      noteId: "n1",
+      blockIndex: 1,
+      conceptId: null,
+      name: "Cumberland sauce",
+      linkRecipe: true,
+    });
+    expect(marked.data?.markNoteComponent).toMatchObject({
+      __typename: "MarkNoteComponentPayload",
+      success: true,
+      component: {
+        id: "nc1",
+        blockIndex: 1,
+        conceptId: "0193aaaaaaaaaaaaaaaaaaaaaaaa",
+        conceptName: "cumberland sauce",
+      },
+      effect: {
+        changed: [
+          { typename: "Note", id: "n1" },
+          { typename: "Ingredient", id: "0193aaaaaaaaaaaaaaaaaaaaaaaa" },
+          { typename: "Concept", id: "0193aaaaaaaaaaaaaaaaaaaaaaaa" },
+        ],
+        invalidatedDomains: [
+          "NOTE_DETAIL",
+          "RECIPE_DETAIL",
+          "CONCEPTS",
+          "CONCEPT_DETAIL",
+        ],
+      },
+    });
+
+    const unmarked = await run(
+      `mutation {
+        unmarkNoteComponent(id: "nc1") {
+          __typename success noteId ${EFFECT}
+        }
+      }`,
+      user
+    );
+    expect(database.unmarkNoteComponent).toHaveBeenCalledWith("nc1");
+    expect(unmarked.data?.unmarkNoteComponent).toMatchObject({
+      __typename: "UnmarkNoteComponentPayload",
+      success: true,
+      noteId: "n1",
     });
   });
 
@@ -470,7 +557,7 @@ describe("GraphQL server", () => {
     });
   });
 
-  it("adds an approved food from the add-ingredient dialog", async () => {
+  it("adds an unreviewed food from the add-ingredient dialog", async () => {
     vi.stubEnv("QUEUE_AUTH_SECRET", "");
     database.createIngredientConcept.mockResolvedValue({
       id: "new-id",
@@ -500,6 +587,27 @@ describe("GraphQL server", () => {
       success: true,
       id: "new-id",
       effect: { lexiconRevision: 16 },
+    });
+  });
+
+  it("removes an unused ingredient", async () => {
+    const id = "0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b";
+    database.deleteUnusedIngredientConcept.mockResolvedValue({ revision: 21 });
+    const result = await run(
+      `mutation ($id: ID!) { deleteIngredient(id: $id) { success ${EFFECT} } }`,
+      user,
+      { id }
+    );
+    expect(database.deleteUnusedIngredientConcept).toHaveBeenCalledWith(id);
+    expect(result.data?.deleteIngredient).toMatchObject({
+      success: true,
+      effect: {
+        lexiconRevision: 21,
+        evicted: [
+          { typename: "Ingredient", id },
+          { typename: "Concept", id },
+        ],
+      },
     });
   });
 

@@ -55,10 +55,26 @@ enum ParseStatus {
   COMPLETED_SUCCESSFULLY
 }
 
+"Sortable columns on the notes list."
+enum NoteSortField {
+  TITLE
+  STATUS
+  INGREDIENTS
+  INSTRUCTIONS
+  UNKNOWNS
+  NOTEBOOK
+  IMPORTED
+}
+
+enum SortDirection {
+  ASC
+  DESC
+}
+
 """
 One row of the notes list.
 
-Example: { "id": "cm3n...", "title": "Weeknight Chili", "status": "COMPLETED", "parsingErrorCount": 0, "ingredientLineCount": 14, "instructionLineCount": 6, "recipeId": null, "createdAt": "2026-11-12T15:23:02.335Z" }
+Example: { "id": "cm3n...", "title": "Weeknight Chili", "parsedUnknownCount": 3, "ingredientLineCount": 14, "instructionLineCount": 6, "recipeId": null, "createdAt": "2026-11-12T15:23:02.335Z" }
 """
 type NoteSummary {
   id: ID!
@@ -66,7 +82,8 @@ type NoteSummary {
   status: NoteStatus!
   "0-1 similarity to an existing note when status is DUPLICATE, e.g. 0.93."
   duplicateConfidence: Float
-  parsingErrorCount: Int!
+  "Active ingredient lines with leftover unknown text (fully unresolved mentions, or resolved ones that still have unexplained spans like cheese in cream cheese). The notes list shows this as a percent of ingredient + instruction rows."
+  parsedUnknownCount: Int!
   ingredientLineCount: Int!
   instructionLineCount: Int!
   thumbnailUrl: String
@@ -375,7 +392,53 @@ type Note {
   tags: [NamedTag!]!
   ingredientBlocks: [IngredientBlock!]!
   instructions: [InstructionLine!]!
+  "Ingredient blocks marked as definitions of composed foods (e.g. Cumberland sauce)."
+  components: [NoteComponent!]!
+  "Stored note content: extracted lines joined by newlines (not original Evernote markup). Edited as one block and refiled on save."
+  html: String!
   recipeId: ID
+  "Running parser version used when reparsing this note."
+  currentParserVersion: String!
+}
+
+"""
+An ingredient block on a note that defines a composed food.
+
+Example: { "id": "cm3c...", "blockIndex": 1, "conceptId": "0193...", "conceptName": "cumberland sauce", "headingText": "For the Cumberland sauce:" }
+"""
+type NoteComponent {
+  id: ID!
+  blockIndex: Int!
+  headingLineId: ID
+  headingText: String
+  conceptId: ID!
+  conceptName: String!
+}
+
+"Marks an ingredient block as the definition of a composed food. Example: { \"noteId\": \"cm3n...\", \"blockIndex\": 1, \"name\": \"Cumberland sauce\", \"linkRecipe\": true }"
+input MarkNoteComponentInput {
+  noteId: ID!
+  blockIndex: Int!
+  "Existing food to link; omit when creating or finding by name."
+  conceptId: ID
+  "Create or find by canonical name when conceptId is omitted; falls back to the block heading."
+  name: String
+  "When true and the note has a recipe, set the food's composedRecipeId to that recipe."
+  linkRecipe: Boolean
+}
+
+type MarkNoteComponentPayload implements MutationPayload {
+  success: Boolean!
+  message: String
+  component: NoteComponent
+  effect: MutationEffect!
+}
+
+type UnmarkNoteComponentPayload implements MutationPayload {
+  success: Boolean!
+  message: String
+  noteId: ID
+  effect: MutationEffect!
 }
 
 "Background queue job status, mirroring BullMQ through the QueueJob table."
@@ -621,7 +684,7 @@ type IngredientSummary {
   "Set for variants, e.g. \"smoked paprika\" points at \"paprika\"."
   parentIngredientId: ID
   properties: [IngredientProperty!]!
-  "How many active ingredient lines mention this food."
+  "How many active ingredient lines on recipes mention this food."
   referenceCount: Int!
 }
 
@@ -643,18 +706,20 @@ type IngredientAlias {
   name: String!
 }
 
-"A line that mentions the ingredient. Example: { \"id\": \"cm3f...\", \"reference\": \"3 garlic cloves, minced\", \"noteId\": \"cm3n...\", \"noteTitle\": \"Weeknight Chili\" }"
+"A note line that mentions the ingredient. recipeId is set once the note is promoted. Example: { \"id\": \"cm3f...\", \"reference\": \"3 garlic cloves, minced\", \"noteId\": \"cm3n...\", \"noteTitle\": \"Weeknight Chili\", \"recipeId\": null, \"recipeTitle\": null }"
 type IngredientReference {
   id: ID!
   reference: String!
-  noteId: ID
+  noteId: ID!
   noteTitle: String
+  recipeId: ID
+  recipeTitle: String
 }
 
 """
 Everything shown in the ingredient editor.
 
-Example: query { ingredient(id: "cm3i...") { name plural aliases { name } parent { name } variants { name } references { reference noteTitle } } }
+Example: query { ingredient(id: "cm3i...") { name plural aliases { name } parent { name } variants { name } references { reference recipeTitle } } }
 """
 type Ingredient {
   id: ID!
@@ -677,9 +742,33 @@ type Ingredient {
   "Category names, alphabetical, e.g. [\"Produce\", \"Spices\"]."
   categories: [String!]!
   tags: [String!]!
+  "How many active ingredient lines on notes mention this food (includes notes not yet promoted to recipes)."
   referenceCount: Int!
-  "The most recent references (capped at 50)."
+  "True when soft-delete is allowed: no active line mentions on any note, and no other food uses it as a base."
+  canDelete: Boolean!
+  "The most recent note references (capped at 50). Note titles without a recipe are still open notes."
   references: [IngredientReference!]!
+  "Notes/recipes whose ingredient blocks define this composed food."
+  definedIn: [IngredientDefinition!]!
+  "Optional whole-recipe formula (FoodConcept.composedRecipeId)."
+  composedRecipe: IngredientComposedRecipe
+}
+
+"A note/recipe that defines this composed food via a NoteComponent."
+type IngredientDefinition {
+  id: ID!
+  noteId: ID!
+  noteTitle: String
+  recipeId: ID
+  recipeTitle: String
+  blockIndex: Int!
+}
+
+"Whole recipe linked as the formula for a composed food."
+type IngredientComposedRecipe {
+  id: ID!
+  title: String!
+  noteId: ID!
 }
 
 """
@@ -753,6 +842,8 @@ enum DiscoveryType {
   RELATIONSHIP_SUGGESTION
   STRUCTURAL_PATTERN
   VERIFIED_DRIFT
+  GRAMMAR_REVIEW
+  RESOLUTION_REVIEW
 }
 
 enum DiscoveryStatus {
@@ -837,6 +928,8 @@ type SyntaxToken {
   "LEXEME (known), UNKNOWN, or PUNCT."
   kind: String!
   roles: [String!]!
+  "Lexicon entry ids for LEXEME tokens (empty otherwise)."
+  entryIds: [ID!]!
   "MEASUREMENT, MAIN, TRAILING, or PAREN."
   zone: String!
 }
@@ -877,6 +970,8 @@ type Mention {
   candidates: [ResolutionCandidateView!]!
   "Words the resolver could not explain."
   unresolved: [TextSpan!]!
+  "Open Teach-queue discovery for this mention, when one exists (note page deep link)."
+  openDiscoveryId: ID
 }
 
 "A mention that shows a discovery. Example: { \"mentionId\": \"0193...\", \"noteTitle\": \"Lemon Bars\", \"lineText\": \"2 tbsp icing sugar\", \"span\": { \"start\": 7, \"end\": 18, \"text\": \"icing sugar\" } }"
@@ -959,6 +1054,51 @@ type Vocabulary {
   measurementModifierKeys: [String!]!
   "e.g. [\"divided\", \"optional\", ...]"
   instructionKeys: [String!]!
+}
+
+enum UnitDimension {
+  MASS
+  VOLUME
+  COUNT
+  PACKAGE
+  LENGTH
+}
+
+enum MeasureUnitStatus {
+  ACTIVE
+  DEPRECATED
+}
+
+"A measure the grammar matches (cup, tbsp, pat). Seeded from code; curators edit display and add units on /teach/units."
+type MeasureUnit {
+  id: ID!
+  dimension: UnitDimension!
+  "Preferred spelling when rendering; null derives from id."
+  display: String
+  aliases: [String!]!
+  caseSensitiveAliases: [String!]!
+  abbreviations: [String!]!
+  builtin: Boolean!
+  status: MeasureUnitStatus!
+}
+
+input UpsertUnitInput {
+  id: ID!
+  dimension: UnitDimension!
+  display: String
+  aliases: [String!]!
+  caseSensitiveAliases: [String!]
+  abbreviations: [String!]
+}
+
+"Example: { \"success\": true, \"unit\": { \"id\": \"pat\" }, \"linesReprocessed\": 3, \"needsBackgroundReinterpret\": false }"
+type UpsertUnitPayload implements MutationPayload {
+  success: Boolean!
+  message: String
+  effect: MutationEffect!
+  unit: MeasureUnit
+  linesReprocessed: Int
+  needsBackgroundReinterpret: Boolean!
 }
 
 "Example: { \"scanned\": 14, \"affected\": 12, \"newlyResolved\": 12, \"conceptChanged\": 12, \"attributesChanged\": 0, \"becameAmbiguous\": 0, \"becameUnresolved\": 0, \"verifiedConflicts\": 0 }"
@@ -1888,6 +2028,23 @@ type PromoteNotePayload implements MutationPayload {
   recipeId: ID
 }
 
+"Example: { \"success\": true, \"parserVersion\": \"2.3.0\", \"lineCount\": 12 }"
+type NoteEditPayload implements MutationPayload {
+  success: Boolean!
+  message: String
+  effect: MutationEffect!
+  parserVersion: String
+  lineCount: Int
+}
+
+"Example: { \"success\": true, \"discoveryId\": \"0193...\" }"
+type EnsureGrammarReviewPayload implements MutationPayload {
+  success: Boolean!
+  message: String
+  effect: MutationEffect!
+  discoveryId: ID
+}
+
 "Example: { \"success\": true, \"created\": 12 }"
 type PromoteCompletedNotesPayload implements MutationPayload {
   success: Boolean!
@@ -2167,8 +2324,8 @@ type CreateCategoryPayload implements MutationPayload {
 
 type Query {
   viewer: Viewer
-  "Filters are optional; blank strings are ignored. Example: notes(status: FAILED, page: 1)"
-  notes(status: NoteStatus, query: String, page: Int): NotesPage!
+  "Filters are optional; blank strings are ignored. Notes already promoted to a recipe are omitted. Example: notes(status: FAILED, page: 1, sort: UNKNOWNS, direction: DESC)"
+  notes(status: NoteStatus, query: String, page: Int, sort: NoteSortField, direction: SortDirection): NotesPage!
   note(id: ID!): Note
   importStats: ImportStats!
   dashboardStats: DashboardStats!
@@ -2233,6 +2390,8 @@ type Query {
   searchConcepts(query: String!): [ConceptRef!]!
   "Admin only."
   vocabulary: Vocabulary!
+  "Admin only. Measure units the grammar matches; includeDeprecated shows retired ones."
+  measureUnits(includeDeprecated: Boolean): [MeasureUnit!]!
   "Admin only. Example: playground(line: \"2 green apples\", mode: EXPLORATORY)"
   playground(line: String!, mode: ParseMode): PlaygroundResult!
   "Admin only. Impact of a decision without applying it."
@@ -2265,6 +2424,20 @@ type Mutation {
   undoStructureDecision(id: ID!): StructureDecisionPayload!
   "Admin only. Applies one decision to every open proposal of a pattern."
   decideStructurePattern(patternKey: String!, input: StructureDecisionInput!): StructurePatternPayload!
+  "Admin only. Moves a note line between ingredient and instruction (or to heading/note/other) without an open structure proposal; undoable via the Structure tab."
+  refileNoteLine(lineId: ID!, source: LineKind!, label: LineKind!): StructureDecisionPayload!
+  "Admin only. Updates an instruction line's text (spellcheck / typo fixes). Does not rewrite note HTML."
+  updateInstructionLineText(lineId: ID!, text: String!): BasicPayload!
+  "Curator. Replaces Note.html with the given content, files lines into ingredients and instructions with the same rules as import, and reparses."
+  updateNoteContent(noteId: ID!, content: String!): NoteEditPayload!
+  "Curator. Reparses every active ingredient line on the note with the running parser version."
+  reparseNote(noteId: ID!): NoteEditPayload!
+  "Curator. Opens (or reuses) a GRAMMAR_REVIEW discovery for a parse-error line so the note can deep-link to Teach."
+  ensureGrammarReviewForLine(lineId: ID!): EnsureGrammarReviewPayload!
+  "Curator. Marks an ingredient block as the definition of a composed food (creates the food when needed)."
+  markNoteComponent(input: MarkNoteComponentInput!): MarkNoteComponentPayload!
+  "Curator. Removes a composed-block mark without deleting the food."
+  unmarkNoteComponent(id: ID!): UnmarkNoteComponentPayload!
   "Marks how well a line was parsed. Example: setLineReviewStatus(lineId: \"cm3l...\", status: INCORRECT)"
   setLineReviewStatus(lineId: ID!, status: LineReviewStatus!): SetLineReviewStatusPayload!
   "Creates a recipe from a note (or returns the existing one). Example: promoteNoteToRecipe(noteId: \"cm3n...\")"
@@ -2274,12 +2447,18 @@ type Mutation {
   updateRecipe(input: RecipeUpdateInput!): BasicPayload!
   "Saves the ingredient card. Name, plural, alternate names, and parent go through one EDIT_CONCEPT decision (revertible; affected lines are reinterpreted); the other fields are written directly; saving a proposed food approves it."
   saveIngredient(input: IngredientSaveInput!): SaveIngredientPayload!
-  "Adds an approved food through a CREATE_CONCEPT decision."
+  "Adds an unreviewed (proposed) food through a CREATE_CONCEPT decision."
   createIngredient(input: IngredientCreateInput!): CreateIngredientPayload!
+  "Removes an unused ingredient (no ingredient-line mentions and not used as a base by other ingredients) by deprecating it and its names."
+  deleteIngredient(id: ID!): BasicPayload!
   "Admin only. Deletes all imported data and R2 objects; users and sessions are kept."
   cleanupAllData: CleanupAllDataPayload!
   "Admin only. Applies a reviewed decision, bumps the lexicon revision, and reinterprets affected mentions (up to 1,000 lines in this request)."
   applyDecision(input: ApplyDecisionInput!): ApplyDecisionPayload!
+  "Admin only. Creates or updates a measure unit, bumps the lexicon revision, and reparses lines that use new or changed aliases."
+  upsertUnit(input: UpsertUnitInput!): UpsertUnitPayload!
+  "Admin only. Marks a measure unit deprecated and reparses lines that used its aliases."
+  retireUnit(id: ID!): UpsertUnitPayload!
   "Admin only. Sets an open discovery aside without deciding it."
   deferDiscovery(id: ID!): BasicPayload!
   "Admin only. Mines adjacency counts into open discoveries and suggests relationships by name."

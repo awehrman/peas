@@ -23,6 +23,11 @@ export type UnitDimension = (typeof UNIT_DIMENSIONS)[number];
 export interface UnitRef {
   id: string;
   dimension: UnitDimension;
+  /**
+   * Preferred spelling for display ("tsp"), independent of how it was written in `span`.
+   * Always set on new parses; optional on pre-2.4.0 stored trees (use preferredUnitDisplay).
+   */
+  display?: string;
   span: TextSpan;
 }
 
@@ -112,6 +117,8 @@ export const LEXICON_ROLES = [
   "DEGREE",
   "MEASUREMENT_MODIFIER",
   "INSTRUCTION",
+  "COMMENT",
+  "FOOD_PART",
 ] as const;
 export type LexiconRole = (typeof LEXICON_ROLES)[number];
 
@@ -146,6 +153,13 @@ export interface Coordination {
   confirmed: boolean;
 }
 
+/** Whole-food source when the amount is written after the products ("Juice of 1 lemon"). */
+export interface YieldFrom {
+  quantity: Quantity;
+  phrase: PhraseItem[];
+  span: TextSpan;
+}
+
 export interface IngredientSegmentSyntax {
   index: number;
   span: TextSpan;
@@ -156,6 +170,8 @@ export interface IngredientSegmentSyntax {
   parentheticals: Parenthetical[];
   trailing?: { span: TextSpan; phrase: PhraseItem[] };
   coordination?: Coordination;
+  /** Products are in `phrase`; this holds the counted source food after "of". */
+  yieldFrom?: YieldFrom;
 }
 
 export const PARSE_STATUSES = ["PARSED", "PARTIAL", "FAILED"] as const;

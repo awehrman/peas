@@ -18,7 +18,7 @@ import { addRelationship } from "../repository/ontology/relationships.js";
 import { bumpRevision } from "../repository/ontology/revision.js";
 
 /**
- * One starter food from packages/parser/fixtures/lexicon/starter-foods.seed.json. Relationships point at other concepts by `key`; attributes are `<dimension>:<value>` vocabulary keys; properties are the ingredient card's core types and allergens, set on base foods so variants inherit them.
+ * One starter food (see starter-foods.seed.json for production, starter-foods.test.json for integration tests). Relationships point at other concepts by `key`; attributes are `<dimension>:<value>` vocabulary keys; properties are the ingredient card's core types and allergens, set on base foods so variants inherit them.
  *
  * @example
  * { key: "chicken", name: "chicken", properties: ["MEAT"] }
@@ -33,7 +33,7 @@ export interface StarterFood {
   relationships?: [FoodRelationshipType, string][];
   attributes?: string[];
   properties?: IngredientStoredProperty[];
-  /** Overrides the seed's `status`. VERIFIED foods get ACTIVE names; PROPOSED foods keep PROPOSED names until approved. */
+  /** Overrides the seed's `status`. FOOD names are always ACTIVE so conservative parse resolves immediately; PROPOSED only marks the concept as needing review. */
   status?: "VERIFIED" | "PROPOSED";
 }
 
@@ -92,11 +92,12 @@ function namesOf(food: StarterFood): { text: string; kind: LexiconTermKind }[] {
 }
 
 /**
- * Loads a handful of everyday foods with their names, hierarchy, characterizing attributes, and attribute applicability, so a fresh database resolves real lines ("1 lb boneless chicken thighs") and the ingredients page has something on it. Idempotent: concepts are matched by canonical name (merged ones ignored), and the revision is bumped once ("seed:foods") only when something was added. Requires the vocabulary seed (`db:seed:ontology`).
+ * Loads foods with their names, hierarchy, characterizing attributes, and attribute applicability. The production seed file is empty; tests pass starter-foods.test.json so lines like "1 lb boneless chicken thighs" resolve. Idempotent: concepts are matched by canonical name (merged ones ignored), and the revision is bumped once ("seed:foods") only when something was added. Requires the vocabulary seed (`db:seed:ontology`).
  *
  * @example
- * await seedStarterFoods(seed) // { conceptsCreated: 33, entriesCreated: 50, relationshipsCreated: 22, ..., propertiesAdded: 13, revision: 3 }
+ * await seedStarterFoods(seed) // { conceptsCreated: 35, entriesCreated: 50, relationshipsCreated: 22, ..., propertiesAdded: 13, revision: 3 }
  * await seedStarterFoods(seed) // { conceptsCreated: 0, ..., revision: null }
+ * await seedStarterFoods({ concepts: [], applicability: [] }) // { conceptsCreated: 0, ..., revision: null }
  */
 export async function seedStarterFoods(
   seed: StarterFoodsSeed
@@ -181,8 +182,7 @@ async function seedInTransaction(
           kind: name.kind,
           role: "FOOD" as const,
           conceptId,
-          status:
-            (food.status ?? seed.status) === "PROPOSED" ? "PROPOSED" : "ACTIVE",
+          status: "ACTIVE",
         })),
         await revision()
       );

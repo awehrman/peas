@@ -1,4 +1,3 @@
-"use client";
 
 import { type ReactNode, useId } from "react";
 
@@ -357,7 +356,7 @@ export function ConceptGraphView({
             id={`${id}-foods`}
             className="text-lg font-semibold text-greyscale-900"
           >
-            Foods
+            Ingredients
           </h2>
           <ul className="flex flex-col gap-1.5 text-sm">
             {layout.nodes.map((node) => (
@@ -384,10 +383,10 @@ export function ConceptGraphView({
                     : ` · ${node.status.toLowerCase()}`}
                 </span>
                 <AppLink
-                  href={`/concepts/${node.id}`}
+                  href={`/ingredients?id=${encodeURIComponent(node.id)}`}
                   className="text-xs text-greyscale-600 underline underline-offset-2"
                 >
-                  Concept page
+                  Ingredient page
                   <span className="sr-only"> for {node.canonicalName}</span>
                 </AppLink>
               </li>

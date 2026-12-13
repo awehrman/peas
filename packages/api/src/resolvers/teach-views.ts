@@ -70,8 +70,11 @@ function conceptIdsOf(payload: DiscoveryPayload): string[] {
       return [payload.verifiedConceptId, payload.proposedConceptId].filter(
         (id): id is string => id !== null
       );
+    case "RESOLUTION_REVIEW":
+      return payload.conceptId ? [payload.conceptId] : [];
     case "AMBIGUOUS_MATCH":
     case "STRUCTURAL_PATTERN":
+    case "GRAMMAR_REVIEW":
       return [];
   }
 }
@@ -96,7 +99,12 @@ function titleOf(
     case "UNKNOWN_FOOD_PHRASE":
     case "IDENTITY_DECISION":
     case "AMBIGUOUS_MATCH":
+    case "GRAMMAR_REVIEW":
       return payload.phrase;
+    case "RESOLUTION_REVIEW":
+      return payload.unresolved.length > 0
+        ? `${payload.phrase} (${payload.unresolved.join(", ")})`
+        : payload.phrase;
     case "UNKNOWN_MODIFIER":
       return payload.token;
     case "ATTRIBUTE_INTERPRETATION":
@@ -184,6 +192,7 @@ export function syntaxTokens(
         span: item.span,
         kind: item.kind,
         roles: item.kind === "LEXEME" ? [...item.roles] : [],
+        entryIds: item.kind === "LEXEME" ? [...item.entryIds] : [],
         zone,
       }))
     )
@@ -231,7 +240,8 @@ export function resolutionView(
  */
 export function mentionView(
   detail: MentionDetailRecord,
-  context: ResolverContext
+  context: ResolverContext,
+  openDiscoveryId: string | null = null
 ) {
   const segment = detail.syntax.segment;
   const span = {
@@ -274,6 +284,19 @@ export function mentionView(
         }
       : null;
 
+  const rawTokens = segment.coordination
+    ? syntaxTokens(segment, span)
+    : syntaxTokens(segment);
+  // Verified + concept: don't keep showing the old UNKNOWN/unresolved paint from before teaching.
+  const settled = verified && Boolean(detail.conceptId);
+  const tokens = settled
+    ? rawTokens.map((token) =>
+        token.kind === "UNKNOWN" && token.zone === "MAIN"
+          ? { ...token, kind: "LEXEME", roles: ["FOOD"] }
+          : token
+      )
+    : rawTokens;
+
   return {
     id: detail.id,
     segmentIndex: detail.segmentIndex,
@@ -287,11 +310,10 @@ export function mentionView(
     verified: detail.verifiedAt !== null,
     lexiconRevision: detail.lexiconRevision,
     summary: shown,
-    tokens: segment.coordination
-      ? syntaxTokens(segment, span)
-      : syntaxTokens(segment),
+    tokens,
     candidates: candidateViews(detail.resolution, context),
-    unresolved: detail.resolution.unresolved,
+    unresolved: settled ? [] : detail.resolution.unresolved,
+    openDiscoveryId,
   };
 }
 
@@ -315,13 +337,19 @@ export async function describeDecision(
     ])
   );
   const name = (id: string | null | undefined) =>
-    id ? (names.get(id) ?? "a concept") : "nothing";
+    id ? (names.get(id) ?? "an ingredient") : "nothing";
 
   switch (payload.type) {
     case "MAP_TO_CONCEPT":
       return `Taught: ${payload.phrase} is ${name(payload.conceptId)}`;
-    case "CREATE_CONCEPT":
-      return `Taught: new concept ${payload.canonicalName}`;
+    case "CREATE_CONCEPT": {
+      const related = payload.relationships
+        .map((row) => row.createTarget?.canonicalName)
+        .filter((value): value is string => Boolean(value));
+      return related.length > 0
+        ? `Taught: new ingredient ${payload.canonicalName} (and ${related.join(", ")})`
+        : `Taught: new ingredient ${payload.canonicalName}`;
+    }
     case "CONCEPT_PLUS_ATTRIBUTE":
       return `Taught: ${payload.phrase} is ${name(payload.conceptId)} with an attribute`;
     case "CLASSIFY_MODIFIER":
@@ -333,7 +361,13 @@ export async function describeDecision(
     case "MARK_AMBIGUOUS":
       return `Taught: ${payload.phrase} stays ambiguous`;
     case "IGNORE_TOKEN":
-      return `Taught: ignore ${payload.token}`;
+      return `Taught: comment ${payload.token}`;
+    case "FLAG_GRAMMAR_REVIEW":
+      return `Flagged for grammar review: ${payload.phrase}`;
+    case "RETIRE_ENTRY": {
+      const [entry] = await getLexiconEntryRefs([payload.entryId]);
+      return entry ? `Deleted “${entry.text}”` : "Deleted lexicon entry";
+    }
     case "REJECT":
       return "Rejected";
     case "MERGE_CONCEPTS":

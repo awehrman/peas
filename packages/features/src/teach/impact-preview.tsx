@@ -53,7 +53,7 @@ export function ImpactPreview({
             <p data-testid="impact-summary" className="text-greyscale-900">
               {preview.counts.affected === 0
                 ? `No stored mentions change (${plural(preview.counts.scanned, "mention")} checked).`
-                : `${plural(preview.counts.affected, "mention")} would change: ${preview.counts.newlyResolved} newly resolved, ${preview.counts.conceptChanged} with a different concept, ${preview.counts.attributesChanged} with different attributes.`}
+                : `${plural(preview.counts.affected, "mention")} would change: ${preview.counts.newlyResolved} newly resolved, ${preview.counts.conceptChanged} with a different ingredient, ${preview.counts.attributesChanged} with different attributes.`}
               {preview.truncated ? " Only the first matches were checked." : ""}
             </p>
             {preview.counts.becameAmbiguous + preview.counts.becameUnresolved >

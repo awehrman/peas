@@ -1,4 +1,3 @@
-"use client";
 
 import type { CorpusHealth } from "./types";
 
@@ -103,6 +102,7 @@ export function CorpusHealthCard({
               label: "Needs review",
               count: mentions.needsReview,
               colorClassName: "bg-warning-400",
+              href: "/teach?type=RESOLUTION_REVIEW",
             },
             {
               label: "Unresolved",

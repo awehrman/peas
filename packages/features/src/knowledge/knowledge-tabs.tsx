@@ -1,4 +1,3 @@
-"use client";
 
 import type { ReactNode } from "react";
 
@@ -8,10 +7,11 @@ import { AppLink } from "../app-navigation";
 
 export const KNOWLEDGE_SECTIONS = [
   { key: "queue", label: "Review queue", href: "/teach" },
-  { key: "concepts", label: "Concepts", href: "/concepts" },
-  { key: "lexicon", label: "Lexicon", href: "/lexicon" },
+  { key: "lexicon", label: "Lexicon", href: "/teach/lexicon" },
   { key: "structure", label: "Structure", href: "/teach/structure" },
   { key: "health", label: "Health", href: "/teach/health" },
+  { key: "parsing", label: "Parsing", href: "/teach/parsing" },
+  { key: "units", label: "Units", href: "/teach/units" },
   { key: "glossary", label: "Glossary", href: "/teach/glossary" },
 ] as const;
 
@@ -22,19 +22,21 @@ export type KnowledgeSection = (typeof KNOWLEDGE_SECTIONS)[number]["key"];
  *
  * @example
  * knowledgeSectionFor("/teach/0193...") // "queue"
- * knowledgeSectionFor("/concepts/0193...") // "concepts"
+ * knowledgeSectionFor("/teach/lexicon") // "lexicon"
  */
 export function knowledgeSectionFor(pathname: string): KnowledgeSection {
-  if (pathname.startsWith("/concepts")) return "concepts";
-  if (pathname.startsWith("/lexicon")) return "lexicon";
+  if (pathname.startsWith("/teach/lexicon") || pathname.startsWith("/lexicon"))
+    return "lexicon";
   if (pathname.startsWith("/teach/health")) return "health";
   if (pathname.startsWith("/teach/structure")) return "structure";
+  if (pathname.startsWith("/teach/parsing")) return "parsing";
+  if (pathname.startsWith("/teach/units")) return "units";
   if (pathname.startsWith("/teach/glossary")) return "glossary";
   return "queue";
 }
 
 /**
- * The Knowledge section's tabs: the review queue (Teach Peas), the concepts workbench, the lexicon, corpus health, and the glossary.
+ * The Knowledge section's tabs: the review queue (Teach Peas), the lexicon, structure review, corpus health, parsing guide, and the glossary.
  *
  * @example
  * <KnowledgeTabs active="lexicon" />

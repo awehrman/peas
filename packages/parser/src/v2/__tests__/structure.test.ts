@@ -99,6 +99,26 @@ describe("segmentContent", () => {
     ).toEqual([0, 0]);
   });
 
+  it("ignores short junk (page/step numbers) when deciding a line stands alone", () => {
+    const blocks = segmentContent([
+      "2 eggs",
+      "1 cup milk",
+      "",
+      "Carefully roll up and transfer to a baking dish.",
+      "11",
+      "Serve with fresh basil and salad leaves",
+      "",
+    ]);
+    expect(
+      blocks.map((block) => [block.contentIndex, block.assigned, block.text])
+    ).toEqual([
+      [0, "INGREDIENT", "2 eggs"],
+      [1, "INGREDIENT", "1 cup milk"],
+      [3, "INSTRUCTION", "Carefully roll up and transfer to a baking dish."],
+      [5, "INSTRUCTION", "Serve with fresh basil and salad leaves"],
+    ]);
+  });
+
   it("rebuilds blocks from stored note content", () => {
     const stored = "\n2 eggs\n1 cup milk\n\nWhisk everything together.\n";
     expect(splitStoredContent(stored)).toHaveLength(6);

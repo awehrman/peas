@@ -28,6 +28,7 @@ export {
 export * from "./legacy-mapping.js";
 export * from "./lexicon.js";
 export * from "./lexicon-explorer.js";
+export * from "./measure-units.js";
 export * from "./mentions.js";
 export * from "./merge.js";
 export * from "./preview.js";

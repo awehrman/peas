@@ -12,7 +12,7 @@ const items = getNavigationItems({ isAdmin: true, canCurate: true });
 
 
 describe("getNavigationItems", () => {
-  it("shows Ingredients to everyone and the Knowledge section to curators", () => {
+  it("shows Ingredients to everyone and the Teach section to curators", () => {
     const names = (canCurate: boolean) =>
       getNavigationItems({ isAdmin: false, canCurate }).map((item) => item.name);
     expect(names(false)).toEqual([
@@ -22,15 +22,15 @@ describe("getNavigationItems", () => {
       "Recipes",
       "Notes",
     ]);
-    expect(names(true)).toEqual([...names(false), "Knowledge"]);
+    expect(names(true)).toEqual([...names(false), "Teach"]);
   });
 
-  it("lights Knowledge up on the review queue, concepts, and lexicon pages", () => {
-    const knowledge = items.find((item) => item.name === "Knowledge");
-    if (!knowledge) throw new Error("no Knowledge item");
-    for (const path of ["/teach", "/teach/playground", "/concepts/abc", "/lexicon"])
-      expect(isNavigationEntryActive(path, knowledge)).toBe(true);
-    expect(isNavigationEntryActive("/ingredients", knowledge)).toBe(false);
+  it("lights Teach up on the review queue and lexicon pages", () => {
+    const teach = items.find((item) => item.name === "Teach");
+    if (!teach) throw new Error("no Teach item");
+    for (const path of ["/teach", "/teach/playground", "/teach/lexicon"])
+      expect(isNavigationEntryActive(path, teach)).toBe(true);
+    expect(isNavigationEntryActive("/ingredients", teach)).toBe(false);
   });
 });
 

@@ -19,7 +19,15 @@ const ingredient: IngredientDetail = {
   isReviewed: false,
   reviewedAt: null,
   isComposedIngredient: false,
-  properties: ["FRUIT", "VEGAN", "VEGETARIAN"],
+  propertyStates: [
+    {
+      property: "FRUIT",
+      explicit: "TRUE",
+      inherited: null,
+      inheritedFrom: null,
+    },
+  ],
+  dietaryTags: ["VEGAN", "VEGETARIAN"],
   aliases: [{ id: "alias-1", name: "eating apple" }],
   substitutions: [{ id: "pear", name: "pear" }],
   relationships: [],
@@ -29,23 +37,27 @@ const ingredient: IngredientDetail = {
       ingredient: { id: "granny-smith", name: "granny smith apple" },
     },
   ],
-  category: "fruit",
+  categories: ["fruit"],
   tags: ["baking"],
-  referenceCount: 3,
+  referenceCount: 2,
+  canDelete: false,
   references: [
     {
       id: "ref-1",
       reference: "2 apples, peeled and sliced",
       noteId: "note-1",
       noteTitle: "Apple Crumble",
+      recipeId: "recipe-1",
+      recipeTitle: "Apple Crumble",
     },
     {
       id: "ref-2",
       reference: "1 apple, grated",
       noteId: "note-2",
       noteTitle: "Bircher Muesli",
+      recipeId: "recipe-2",
+      recipeTitle: "Bircher Muesli",
     },
-    { id: "ref-3", reference: "4 large apples", noteId: null, noteTitle: null },
   ],
 };
 
@@ -114,6 +126,9 @@ export const Variant: Story = {
         },
       ],
       variants: [],
+      canDelete: true,
+      referenceCount: 0,
+      references: [],
     },
   },
 };

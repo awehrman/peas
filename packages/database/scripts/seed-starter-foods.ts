@@ -1,6 +1,6 @@
 #!/usr/bin/env tsx
 /**
- * Loads the starter foods (packages/parser/fixtures/lexicon/starter-foods.seed.json): chicken and its parts, dairy, pantry staples, produce, and oils, with names, hierarchy, and attribute applicability. Safe to run repeatedly. Run `db:seed:ontology` first.
+ * Loads starter foods from packages/parser/fixtures/lexicon/starter-foods.seed.json (empty by default so resets do not pre-load pantry concepts). Pass another JSON path to load a fixture such as starter-foods.test.json. Safe to run repeatedly. Run `db:seed:ontology` first.
  *
  * Usage:
  *   yarn workspace @peas/database db:seed:foods [path/to/seed.json]

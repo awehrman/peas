@@ -110,6 +110,11 @@ function main(): void {
         console.log(`    modifiers    ${describeItems(segment.measurementModifiers)}`);
       }
       console.log(`    phrase       ${describeItems(segment.phrase)}`);
+      if (segment.yieldFrom) {
+        console.log(
+          `    yieldFrom    ${describeQuantityKind(segment.yieldFrom.quantity)} of ${describeItems(segment.yieldFrom.phrase)}`
+        );
+      }
       for (const parenthetical of segment.parentheticals) {
         const quantity = parenthetical.quantity ? `${describeQuantityKind(parenthetical.quantity)} ` : "";
         console.log(`    paren        ${quantity}${describeItems(parenthetical.phrase)}`);

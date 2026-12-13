@@ -1,4 +1,3 @@
-"use client";
 
 import {
   CLASSIFICATION_KINDS,
@@ -145,7 +144,7 @@ function Field({
 
 const conceptLink = (concept: ConceptRef) => (
   <AppLink
-    href={`/concepts/${concept.id}`}
+    href={`/ingredients?id=${encodeURIComponent(concept.id)}`}
     className="text-primary underline underline-offset-2"
   >
     {concept.canonicalName}
@@ -165,8 +164,8 @@ function RelationshipLines({
     return (
       <p className="text-sm text-greyscale-600">
         {direction === "parent"
-          ? "No broader concepts yet."
-          : "No narrower concepts yet."}
+          ? "No broader ingredients yet."
+          : "No narrower ingredients yet."}
       </p>
     );
   const typeOrder = (type: string) => {
@@ -799,7 +798,7 @@ function ConceptCardEditor({
             <div className="flex flex-col gap-2">
               <AddableLabel
                 label="More general"
-                addLabel="Add a broader concept"
+                addLabel="Add a broader ingredient"
                 canAdd={!isAddingParent}
                 onAdd={() => setIsAddingParent(true)}
               />
@@ -839,7 +838,7 @@ function ConceptCardEditor({
                       {parent.targetName}
                     </span>
                     <RemoveButton
-                      label={`Remove the broader concept ${parent.targetName}`}
+                      label={`Remove the broader ingredient ${parent.targetName}`}
                       onClick={() =>
                         update({
                           parents: draft.parents.filter(
@@ -856,7 +855,7 @@ function ConceptCardEditor({
                   <span className="flex items-baseline gap-2">
                     {concept.canonicalName}
                     <InlineSelect
-                      aria-label="Relationship to the broader concept"
+                      aria-label="Relationship to the broader ingredient"
                       value={parentType}
                       onChange={(event) =>
                         setParentType(event.target.value as RelationshipType)
@@ -870,7 +869,7 @@ function ConceptCardEditor({
                     </InlineSelect>
                   </span>
                   <IngredientPicker
-                    label="Broader concept"
+                    label="Broader ingredient"
                     selected={[]}
                     onChange={([picked]) => {
                       if (!picked) return;
@@ -904,7 +903,7 @@ function ConceptCardEditor({
                 direction="child"
               />
               <p className="text-xs text-greyscale-600">
-                Narrower concepts are edited on their own pages.
+                Narrower ingredients are edited on their own pages.
               </p>
             </div>
 

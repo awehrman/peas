@@ -10,6 +10,11 @@ import { LOG_MESSAGES, SECURITY_CONSTANTS } from "../config/constants";
 import { SecurityMiddleware } from "../middleware/security";
 import { ServiceContainer } from "../services";
 import { ActionName, HttpStatus } from "../types";
+import {
+  assertPathInsideRoot,
+  toSafePathSegment,
+  toSafeUploadFilename,
+} from "../services/image/local-storage";
 import { convertBinaryImageToStandardFormat } from "../utils/image-converter";
 import { isImageFile, isImageFileEnhanced } from "../utils/image-utils";
 import {
@@ -52,16 +57,17 @@ const initializeUploadDirectories = async () => {
 /* istanbul ignore next -- @preserve */
 initializeUploadDirectories().catch(console.error);
 
-// Apply security middleware for upload routes
+// One POST per note — use the upload budget (10k/15m), not IMPORT_MAX_REQUESTS (50),
+// which stalled large batches after the 50th note with "Not uploaded yet" while the queue emptied.
 uploadRouter.use(
   SecurityMiddleware.rateLimit(
-    SECURITY_CONSTANTS.RATE_LIMITS.IMPORT_WINDOW_MS,
-    SECURITY_CONSTANTS.RATE_LIMITS.IMPORT_MAX_REQUESTS
+    SECURITY_CONSTANTS.RATE_LIMITS.UPLOAD_WINDOW_MS,
+    SECURITY_CONSTANTS.RATE_LIMITS.UPLOAD_MAX_REQUESTS
   )
 );
 uploadRouter.use(
   SecurityMiddleware.validateRequestSize(
-    SECURITY_CONSTANTS.REQUEST_LIMITS.MAX_IMPORT_REQUEST_SIZE_BYTES
+    SECURITY_CONSTANTS.REQUEST_LIMITS.MAX_UPLOAD_REQUEST_SIZE_BYTES
   )
 );
 
@@ -83,9 +89,8 @@ const storage = multer.diskStorage({
     }
   },
   filename: (req, file, cb) => {
-    // Keep original filename with unique prefix to avoid conflicts
     const uniquePrefix = `${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
-    cb(null, `${uniquePrefix}-${file.originalname}`);
+    cb(null, `${uniquePrefix}-${toSafeUploadFilename(file.originalname)}`);
   },
 });
 
@@ -98,23 +103,27 @@ const upload = multer({
   },
   fileFilter: async (req, file, cb) => {
     try {
-      // Accept HTML files and images
+      const safeName = toSafeUploadFilename(file.originalname);
       const isHtml =
-        file.mimetype === "text/html" || file.originalname.endsWith(".html");
-
-      // For images, we'll do a quick check here and a full content check later
+        file.mimetype === "text/html" || safeName.toLowerCase().endsWith(".html");
       const isImage =
-        file.mimetype.startsWith("image/") || isImageFile(file.originalname);
+        file.mimetype.startsWith("image/") || isImageFile(safeName);
+      // Evernote exports resource blobs as extensionless files named "Evernote"
+      // (often application/octet-stream). Accept them here; content detection
+      // and convertBinaryImageToStandardFormat run after multer writes the file.
+      const isExtensionlessBinary =
+        !path.extname(safeName) &&
+        (file.mimetype === "" ||
+          file.mimetype === "application/octet-stream" ||
+          file.mimetype === "application/octetstream");
 
-      if (isHtml || isImage) {
+      if (isHtml || isImage || isExtensionlessBinary) {
         cb(null, true);
       } else {
-        // For files without extensions or unknown types, we'll check content later
-        // Accept them for now and let the enhanced detection handle it
         console.log(
-          `[UPLOAD_ROUTE] Accepting file for content check: ${file.originalname}`
+          `[UPLOAD_ROUTE] Rejecting unsupported file type: ${file.originalname}`
         );
-        cb(null, true);
+        cb(null, false);
       }
     } catch (error) {
       /* istanbul ignore next -- @preserve */
@@ -224,13 +233,14 @@ async function processUploadedFiles(
   const serviceContainer = await ServiceContainer.getInstance();
   const noteQueue = serviceContainer.queues.noteQueue;
 
-  // Accept importId from frontend or generate one
+  // Accept importId from frontend or generate one (always a single safe path segment)
   const headerImportId = req.headers["x-import-id"];
   /* istanbul ignore next -- @preserve */
-  const importId =
+  const rawImportId =
     (typeof headerImportId === "string" ? headerImportId : undefined) ||
     (req.body as { importId?: string }).importId ||
     randomUUID();
+  const importId = toSafePathSegment(String(rawImportId));
   /* istanbul ignore next -- @preserve */
   console.log(
     `[UPLOAD_ROUTE:${uploadId}] 🔑 Using importId: ${importId} (${typeof headerImportId === "string" ? "from frontend" : "generated"})`
@@ -380,8 +390,11 @@ async function processUploadedFiles(
 
   // Create image directory for this importId
   try {
-    // Create a directory for this upload's importId
-    const imageDir = path.join(process.cwd(), "uploads", "images", importId);
+    const imagesRoot = path.join(process.cwd(), "uploads", "images");
+    const imageDir = assertPathInsideRoot(
+      imagesRoot,
+      path.join(imagesRoot, importId)
+    );
     await fs.mkdir(imageDir, { recursive: true });
     console.log(
       `[UPLOAD_ROUTE:${uploadId}] 📁 Created image directory: ${imageDir}`
@@ -422,8 +435,8 @@ async function processUploadedFiles(
 
         // Use the importId for this image (same as the HTML file)
 
-        // Use original filename for files with extensions, only rename binary files
-        let finalFilename = imageFile.originalname;
+        // Use sanitized basename for files with extensions; binary files get converted
+        let finalFilename = toSafeUploadFilename(imageFile.originalname);
 
         if (!hasExtension) {
           console.log(
@@ -455,7 +468,7 @@ async function processUploadedFiles(
               `[UPLOAD_ROUTE:${uploadId}] ✅ Conversion successful: ${imageFile.originalname} -> ${conversionResult.newFilename}`
             );
             finalPath = conversionResult.outputPath;
-            finalFilename = conversionResult.newFilename;
+            finalFilename = toSafeUploadFilename(conversionResult.newFilename);
 
             // Track the file rename for updating pre-assigned images
             fileRenameMap.set(imageFile.originalname, finalFilename);
@@ -487,8 +500,12 @@ async function processUploadedFiles(
           );
         }
 
-        // Move image file to the directory
-        const targetPath = path.join(imageDir, finalFilename);
+        const safeFinalFilename = toSafeUploadFilename(finalFilename);
+        finalFilename = safeFinalFilename;
+        const targetPath = assertPathInsideRoot(
+          imageDir,
+          path.join(imageDir, safeFinalFilename)
+        );
         console.log(`[UPLOAD_ROUTE:${uploadId}] 🎯 Target path: ${targetPath}`);
 
         try {
@@ -632,23 +649,26 @@ async function processUploadedFiles(
         originalFilePath: htmlFile.path, // Store for image directory discovery
         htmlFileName: htmlFile.originalname, // Include original filename for status events
         imageFiles: associatedImages.map((img) => {
-          // Use the renamed filename if it was converted, otherwise use original
-          const finalFileName =
-            fileRenameMap.get(img.originalname) || img.originalname;
+          const finalFileName = toSafeUploadFilename(
+            fileRenameMap.get(img.originalname) || img.originalname
+          );
           const extension = path.extname(finalFileName) || "binary";
+          const imagesRoot = path.join(process.cwd(), "uploads", "images");
+          const importDir = assertPathInsideRoot(
+            imagesRoot,
+            path.join(imagesRoot, toSafePathSegment(fileImportId))
+          );
+          const filePath = assertPathInsideRoot(
+            importDir,
+            path.join(importDir, finalFileName)
+          );
 
           return {
             fileName: finalFileName,
-            filePath: path.join(
-              process.cwd(),
-              "uploads",
-              "images",
-              fileImportId,
-              finalFileName
-            ),
+            filePath,
             size: img.size,
             extension: extension,
-            importId: fileImportId, // Include the importId for this specific image
+            importId: toSafePathSegment(fileImportId),
           };
         }),
         options: {

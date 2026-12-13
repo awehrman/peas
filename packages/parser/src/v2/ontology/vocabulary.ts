@@ -202,9 +202,12 @@ export const INSTRUCTION_KEYS = [
   "noise",
 ] as const;
 
-/** INSTRUCTION value key for words a reviewer chose to ignore ("good-quality"): the resolver counts them as explained and leaves them out of the result. */
+/** INSTRUCTION value key for words a reviewer chose to ignore ("good-quality"): the resolver counts them as explained and leaves them out of the result. Legacy IGNORE_TOKEN rows; new marks use COMMENT. */
 export const NOISE_VALUE_KEY =
   "noise" satisfies (typeof INSTRUCTION_KEYS)[number];
+
+/** Fixed COMMENT valueKey / targetKey sentinel for sticky asides and parentheticals. */
+export const COMMENT_VALUE_KEY = "comment";
 
 export type DegreeKey = (typeof DEGREE_KEYS)[number];
 export type MeasurementModifierKey = (typeof MEASUREMENT_MODIFIER_KEYS)[number];

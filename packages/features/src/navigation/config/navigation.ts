@@ -18,19 +18,18 @@ export const navigationItems: NavigationItem[] = [
   { name: "Recipes", href: "/recipes", icon: CookingPot },
   { name: "Notes", href: "/notes", icon: StickyNote },
   {
-    name: "Knowledge",
+    name: "Teach",
     href: "/teach",
     icon: GraduationCap,
     curatorOnly: true,
-    activePaths: ["/concepts", "/lexicon"],
   },
 ];
 
 /**
- * The entries a viewer sees: admin-only ones for admins, curator-only ones (Knowledge) for whoever may curate food knowledge.
+ * The entries a viewer sees: admin-only ones for admins, curator-only ones (Teach) for whoever may curate food knowledge.
  *
  * @example
- * getNavigationItems({ isAdmin: false, canCurate: true }) // Dashboard, Import, Ingredients, Recipes, Notes, Knowledge
+ * getNavigationItems({ isAdmin: false, canCurate: true }) // Dashboard, Import, Ingredients, Recipes, Notes, Teach
  */
 export function getNavigationItems(access: {
   isAdmin: boolean;

@@ -32,7 +32,9 @@ export type LexiconTargetRole =
   | "PREPARATION"
   | "DEGREE"
   | "MEASUREMENT_MODIFIER"
-  | "INSTRUCTION";
+  | "INSTRUCTION"
+  | "COMMENT"
+  | "FOOD_PART";
 
 export interface LexiconTarget {
   role: LexiconTargetRole;
@@ -62,6 +64,8 @@ export function computeTargetKey(target: LexiconTarget): string {
     case "DEGREE":
     case "MEASUREMENT_MODIFIER":
     case "INSTRUCTION":
+    case "COMMENT":
+    case "FOOD_PART":
       return `${target.role.toLowerCase()}:${requireTarget(target.valueKey, `${target.role} entries need a valueKey`)}`;
   }
 }

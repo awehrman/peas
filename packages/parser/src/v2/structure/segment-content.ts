@@ -11,6 +11,23 @@ function isEmptyLine(line: string): boolean {
   return line === "" || line.includes("<br");
 }
 
+/** Real content the importer keeps (not blanks, not under {@link MIN_LINE_LENGTH}). */
+function isContentLine(line: string): boolean {
+  if (isEmptyLine(line)) return false;
+  return line.trim().length >= MIN_LINE_LENGTH;
+}
+
+/**
+ * Blank lines, and short non-empty leftovers (page/step numbers like "11") that are
+ * dropped as content — they must not block a real line from counting as isolated.
+ * Whitespace-only lines are not separators (they do not end an ingredient block).
+ */
+function isBlankOrShortJunk(line: string): boolean {
+  if (isEmptyLine(line)) return true;
+  const text = line.trim();
+  return text.length > 0 && text.length < MIN_LINE_LENGTH;
+}
+
 /**
  * Splits stored note content (`Note.html`, which holds the extracted lines joined by newlines) back into lines, blank lines included.
  *
@@ -22,7 +39,7 @@ export function splitStoredContent(content: string): string[] {
 }
 
 /**
- * Files each line of extracted note content the way the importer's DOM rules do, keeping where each line came from: a non-empty line between two blank lines (at least 10 characters, and not the first non-empty line) is an instruction; every other run of lines is an ingredient block. Lines under 3 characters are dropped. The block and line numbers match `ParsedIngredientLine (blockIndex, lineIndex)` and `ParsedInstructionLine.lineIndex`.
+ * Files each line of extracted note content the way the importer's DOM rules do, keeping where each line came from: a non-empty line between two blank (or ignorable short) lines (at least 10 characters, and not the first real content line) is an instruction; every other run of lines is an ingredient block. Lines under 3 characters are dropped and ignored for isolation. The block and line numbers match `ParsedIngredientLine (blockIndex, lineIndex)` and `ParsedInstructionLine.lineIndex`.
  *
  * @example
  * segmentContent(["2 eggs", "1 cup milk", "", "Whisk everything together.", ""])
@@ -33,7 +50,7 @@ export function splitStoredContent(content: string): string[] {
  * // ]
  */
 export function segmentContent(lines: readonly string[]): ContentBlock[] {
-  const firstNonEmpty = lines.findIndex((line) => !isEmptyLine(line));
+  const firstContent = lines.findIndex(isContentLine);
   const blocks: ContentBlock[] = [];
   let chunk: { contentIndex: number; text: string }[] = [];
   let ingredientBlockCount = 0;
@@ -63,9 +80,9 @@ export function segmentContent(lines: readonly string[]): ContentBlock[] {
     if (text.length < MIN_LINE_LENGTH) continue;
 
     const standsAlone =
-      contentIndex !== firstNonEmpty &&
-      isEmptyLine(lines[contentIndex - 1] ?? "") &&
-      isEmptyLine(lines[contentIndex + 1] ?? "");
+      contentIndex !== firstContent &&
+      isBlankOrShortJunk(lines[contentIndex - 1] ?? "") &&
+      isBlankOrShortJunk(lines[contentIndex + 1] ?? "");
     if (standsAlone && text.length >= MIN_INSTRUCTION_LENGTH) {
       blocks.push({
         assigned: "INSTRUCTION",
